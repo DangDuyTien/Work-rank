@@ -55,6 +55,7 @@ export default function SeekBar({ currentTime, duration, canControl, onSeek }) {
       <input
         type="range"
         className="pm-seek__range"
+        style={{ '--pm-position': `${total ? Math.min(100, Math.max(0, shown / total * 100)) : 0}%` }}
         min="0"
         max={total || 1}
         step="1"

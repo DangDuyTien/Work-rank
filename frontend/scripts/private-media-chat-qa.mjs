@@ -134,7 +134,7 @@ try {
   const avatars = await a.page.$$eval('.pm-room__person .pm-room__avatar', (nodes) => nodes.length);
   assert.equal(avatars, 2);
   const countLabel = await a.page.$eval('.pm-room__live', (n) => n.textContent.trim());
-  assert.match(countLabel, /2 người đang nghe/);
+  assert.match(countLabel, /2 người trong phòng/);
   pass('online state + total listeners', countLabel);
 
   const privateList = await until(() => people(b.page), (list) => list.length === 2, 10000, 'participants in private tab');
@@ -198,6 +198,8 @@ try {
   // ── 5. Screenshots (before midnight) ──────────────────────────────────────
   await a.page.screenshot({ path: path.join(outDir, 'desktop-shared.png'), fullPage: false });
   await b.page.screenshot({ path: path.join(outDir, 'desktop-private.png'), fullPage: false });
+  await mobile.page.getByRole('group', { name: 'Hiển thị' }).getByRole('button', { name: /^Chat/ }).click();
+  await mobile.page.getByLabel('Nội dung tin nhắn').waitFor({ state: 'visible' });
   await mobile.page.screenshot({ path: path.join(outDir, 'mobile-shared.png'), fullPage: false });
   pass('screenshots captured', outDir);
 

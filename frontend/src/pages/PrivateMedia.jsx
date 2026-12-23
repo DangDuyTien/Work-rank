@@ -5,7 +5,7 @@ import {
   RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2, UserPlus, X,
 } from 'lucide-react';
 import {
-  PageShell, PageHeader, Card, Button, Notice, AnimatedModal, SegmentedControl,
+  PageShell, PageHeader, Card, Button, Notice, AnimatedModal, AnimatedCollapse, SegmentedControl,
   Skeleton, AnimatedList, AnimatedListItem,
 } from '../components/ui';
 import MiniPlayer, { MediaControls, PIP_WIDTH, PIP_HEIGHT } from '../components/privateMedia/MiniPlayer';
@@ -32,6 +32,21 @@ import './privateMedia.css';
  */
 
 const MINI_THEME_KEY = 'workrank:private-media:mini-theme';
+const COMPACT_QUERY = '(max-width: 900px)';
+
+// The player and draft inputs stay mounted when moving between compact views.
+function useCompactLayout() {
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia(COMPACT_QUERY).matches);
+  useEffect(() => {
+    const media = window.matchMedia(COMPACT_QUERY);
+    const sync = () => setCompact(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+  return compact;
+}
+
 
 function looksLikeYouTubeInput(value) {
   const raw = String(value || '').trim();
@@ -127,10 +142,44 @@ function TransportBar({ canControl, activationNeeded, onActivate }) {
   );
 }
 
+// House artwork, not provider cover art. Static vector ink and paper, no requests or animation.
+function RecordSleeve() {
+  return (
+    <div className="pm-sleeve" aria-hidden="true">
+      <div className="pm-sleeve__record" />
+      <svg className="pm-sleeve__jacket" viewBox="0 0 200 200" focusable="false">
+        <rect className="pm-print-paper" width="200" height="200" />
+        <path className="pm-print-rule" d="M13 31.5h174M13 171h174" fill="none" />
+        <g fill="currentColor" fontFamily="monospace" fontWeight="700">
+          <text x="14" y="22" fontSize="9" letterSpacing="1.25">WORKRANK</text>
+          <text x="186" y="22" fontSize="8" textAnchor="end">A / 01</text>
+          <text x="14" y="187" fontSize="7" letterSpacing="1.35">LISTENING ROOM</text>
+        </g>
+        <g transform="translate(100 103) rotate(-29)" fill="none" stroke="currentColor" strokeWidth="1.8">
+          {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((line) => (
+            <ellipse key={line} cx={(line - 5.5) * 3} cy="0" rx={22 + line * 3} ry="57" />
+          ))}
+          <path d="M-74 0h148M0-69v138" strokeWidth=".7" strokeDasharray="2 3" />
+        </g>
+        <g fill="currentColor"><path d="M164 179h2v10h-2zm4 0h1v10h-1zm3 0h3v10h-3zm5 0h1v10h-1zm3 0h2v10h-2zm4 0h3v10h-3z" /></g>
+      </svg>
+    </div>
+  );
+}
+
 export default function PrivateMedia() {
   const { user } = useAuth();
   const pm = usePrivateMedia();
   const { session, status, accessLoading, permissions, playlists } = pm;
+  const compact = useCompactLayout();
+  const [mobileView, setMobileView] = useState('listen');
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const showListen = !compact || mobileView === 'listen';
+  const showQueue = !compact || mobileView === 'queue';
+  const showChat = !compact || mobileView === 'chat';
+  const queuedCount = session?.queue?.length || 0;
+  const nextTrack = session?.queue?.[0] || session?.playlist?.next;
+  const roomPeople = pm.room?.participants?.length || 0;
 
   // ── Search / paste link ──────────────────────────────────────────────────
   const [query, setQuery] = useState('');
@@ -194,20 +243,21 @@ export default function PrivateMedia() {
         }
         if (!resolved.length) { setSearchNote('Không đọc được link nào. Kiểm tra lại link YouTube.'); return; }
         setResults(resolved);
-        await loadVideo(resolved[0], resolved);
-        setSearchNote(resolved.length > 1
-          ? `Đã nạp ${resolved.length} video vào danh sách phát — hết bài sẽ tự chuyển bài.`
-          : 'Đã thêm video. Nếu đang có bài phát, bài mới nằm trong hàng chờ.');
+        setSearchNote(`Tìm thấy ${resolved.length} bài. Chọn Phát ngay hoặc Thêm vào hàng chờ.`);
         return;
       }
 
+      if (!searchAvailable) {
+        setSearchNote('Tìm theo tên đang tạm ngưng. Bạn vẫn có thể tra liên kết YouTube.');
+        return;
+      }
       const data = await privateMediaApi.searchYouTube(term);
       setResults(data.items || []);
       if (!data.items?.length) setSearchNote('Không tìm thấy video phù hợp.');
     } catch (err) {
       const code = codeFrom(err);
       if (code === 'YOUTUBE_SEARCH_UNAVAILABLE') {
-        setSearchNote('Tìm kiếm cần YOUTUBE_API_KEY trên máy chủ. Bạn vẫn có thể dán link YouTube (mỗi dòng một link) để phát.');
+        setSearchNote('Tìm theo tên đang tạm ngưng. Bạn vẫn có thể tra liên kết YouTube.');
       } else if (code === 'INVALID_VIDEO') {
         setSearchNote('Link YouTube không hợp lệ.');
       } else {
@@ -216,7 +266,7 @@ export default function PrivateMedia() {
     } finally {
       setSearching(false);
     }
-  }, [query, loadVideo]);
+  }, [query, searchAvailable]);
 
   // ── Save to playlist (from any search result) ────────────────────────────
   // Distinct from "hàng chờ": a queue is this session, a playlist is stored.
@@ -375,8 +425,8 @@ export default function PrivateMedia() {
     }
   }, [permissions.manageAccess]);
 
-  useEffect(() => { loadGrants(); }, [loadGrants]);
-  useEffect(() => { loadAudit(); }, [loadAudit]);
+  useEffect(() => { if (toolsOpen) loadGrants(); }, [toolsOpen, loadGrants]);
+  useEffect(() => { if (toolsOpen) loadAudit(); }, [toolsOpen, loadAudit]);
 
   useEffect(() => {
     if (!permissions.manageAccess) return undefined;
@@ -488,11 +538,11 @@ export default function PrivateMedia() {
   if (!pm.entitled) return null;
 
   return (
-    <PageShell className="pm-page">
+    <PageShell className="pm-page pm-desk">
       <PageHeader
-        eyebrow="RIÊNG TƯ"
+        eyebrow="WORKRANK  /  PHÒNG NGHE"
         title="Điều khiển media"
-        description="Tìm và điều khiển video từ xa bằng Telegram hoặc bàn phím."
+        description="Nghe riêng hoặc nghe chung với mọi người trong phòng."
         actions={(
           <>
             <Button variant="secondary" size="sm" onClick={pm.refreshStatus} disabled={pm.loading}>
@@ -509,9 +559,73 @@ export default function PrivateMedia() {
       {miniNote && <div className="pm-inline-notice"><Notice type="info" icon={PictureInPicture2}>{miniNote}</Notice></div>}
       {pm.error && <div className="pm-inline-notice"><Notice type="error" icon={X}>{pm.error}</Notice></div>}
 
+      <Card className="pm-now pm-deck" aria-label="Bài đang nghe">
+        <div className="pm-deck__top">
+          <div className="pm-deck__brand"><Radio size={16} aria-hidden="true" /> <span>WORKRANK <b>/</b> STEREO</span></div>
+          <div className="pm-now__room">
+            <SegmentedControl
+              ariaLabel="Chế độ nghe" value={pm.roomMode} onChange={pm.setRoomMode}
+              options={[{ key: 'private', label: 'Nghe riêng' }, { key: 'shared', label: 'Nghe chung' }]}
+            />
+          </div>
+        </div>
+
+        <div className="pm-deck__body">
+          <RecordSleeve />
+          <div className="pm-deck__track">
+            <div className="pm-now__meta">
+              <span className="pm-now__eyebrow">
+                <span className={`pm-now__dot${session?.status === 'PLAYING' ? ' is-live' : ''}`} aria-hidden="true" />
+                {pm.roomMode === 'shared' ? 'Bài của phòng' : 'Bài của bạn'}
+              </span>
+              <h2 title={session?.video?.title || ''}>{session?.video?.title || 'Chọn bài đầu tiên'}</h2>
+              <p>{session?.video ? (session.video.channelTitle || 'YouTube') : 'Tìm một bài hoặc chọn từ danh sách phát để bắt đầu.'}</p>
+            </div>
+          </div>
+          <div className="pm-deck__transport">
+            <TransportBar
+              canControl={canControl}
+              activationNeeded={pm.player.activationNeeded}
+              onActivate={() => pm.player.activationRef.current?.activate()}
+            />
+          </div>
+        </div>
+
+        <div className="pm-deck__footer">
+          <div className="pm-now__up-next"><SkipForward size={15} aria-hidden="true" />
+            <span>Tiếp theo</span><strong>{nextTrack?.title || nextTrack?.videoId || 'Chưa chọn bài tiếp theo'}</strong>
+          </div>
+          <span className="pm-deck__presence">
+            <i aria-hidden="true" />
+            {!pm.socketConnected ? 'Đang kết nối lại…' : pm.roomMode === 'shared' ? `${roomPeople} người trong phòng` : 'Hàng chờ của bạn'}
+          </span>
+        </div>
+        {pm.player.waitingForAdvance && (
+          <p className="pm-now__handoff" role="status"><Loader2 size={13} className="pm-spin" aria-hidden="true" /> Đang chuyển sang bài tiếp theo…</p>
+        )}
+        {pm.player.otherTab && (
+          <p className="pm-now__handoff">Tab này đang tắt tiếng để tránh trùng âm thanh.{' '}
+            <button type="button" className="pm-link" onClick={pm.player.takeOver}>Phát ở tab này</button>
+          </p>
+        )}
+        {pm.player.notice && <p className="pm-search__note" role="status">{pm.player.notice}</p>}
+      </Card>
+
       <div className="pm-layout">
         <div className="pm-main">
-          <Card className="pm-search">
+          {compact && (
+            <nav className="pm-mobile-views" aria-label="Khu vực Media">
+              <SegmentedControl
+                ariaLabel="Hiển thị" value={mobileView} onChange={setMobileView}
+                options={[
+                  { key: 'listen', label: 'Đang nghe' },
+                  { key: 'queue', label: `Hàng chờ (${queuedCount})` },
+                  { key: 'chat', label: pm.chat.unread ? `Chat (${pm.chat.unread > 9 ? '9+' : pm.chat.unread})` : 'Chat' },
+                ]}
+              />
+            </nav>
+          )}
+          <Card className="pm-search pm-view" hidden={!showListen} aria-hidden={!showListen} inert={!showListen ? '' : undefined}>
             <form onSubmit={runSearch} className="pm-search__form">
               <div className="pm-search__field">
                 <Search size={16} aria-hidden="true" />
@@ -530,15 +644,25 @@ export default function PrivateMedia() {
                 )}
               </div>
               <Button type="submit" variant="primary" disabled={searching || !query.trim()}>
-                {searching ? <Loader2 size={15} className="pm-spin" aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-                {searchAvailable ? 'Tìm' : pm.roomMode === 'shared' ? 'Thêm bài' : 'Phát'}
+                {searching ? <Loader2 size={15} className="pm-spin" aria-hidden="true" /> : <Search size={15} aria-hidden="true" />}
+                {searchAvailable ? 'Tìm' : 'Tra liên kết'}
               </Button>
             </form>
 
-            {searchNote && <p className="pm-search__note">{searchNote}</p>}
+            {searchNote && <p role="status" className="pm-search__note">{searchNote}</p>}
+            {!searching && results.length > 1 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!canQueue || Boolean(pm.busyAction)}
+                onClick={() => loadVideo(results[0], results.slice(0, 50), { playNow: false })}
+              >
+                <ListPlus size={14} aria-hidden="true" /> Thêm {Math.min(results.length, 50)} kết quả vào hàng chờ
+              </Button>
+            )}
             {!searchAvailable && !searchNote && (
               <p className="pm-search__note">
-                Chưa cấu hình <code>YOUTUBE_API_KEY</code> nên chưa tìm kiếm trong app được — dán link vẫn phát bình thường.
+                Tìm theo tên đang tạm ngưng. Dán liên kết YouTube để chọn bài trước khi phát.
               </p>
             )}
 
@@ -657,60 +781,9 @@ export default function PrivateMedia() {
             )}
           </Card>
 
-          {/* Audio-only: there is no video surface. The iframe lives off-screen
-              in the app shell and keeps playing across routes. */}
-          <Card className="pm-now">
-            <div className="pm-now__head">
-              <div className="pm-now__art" aria-hidden="true">
-                <Radio size={20} />
-              </div>
-              <div className="pm-now__meta">
-                <span className="pm-now__eyebrow">
-                  <span className={`pm-now__dot${session?.status === 'PLAYING' ? ' is-live' : ''}`} aria-hidden="true" />
-                  Chỉ phát âm thanh
-                </span>
-                <h2 title={session?.video?.title || ''}>
-                  {session?.video?.title || 'Chưa có video nào đang phát'}
-                </h2>
-                <p>
-                  {session?.video
-                    ? (session.video.channelTitle || 'YouTube')
-                    : 'Chọn video từ ô tìm kiếm, danh sách phát hoặc hàng chờ bên dưới.'}
-                </p>
-              </div>
-              <span className="pm-now__state">
-                {session?.video
-                  ? (session.status === 'PLAYING' ? 'Đang phát' : session.status === 'PAUSED' ? 'Tạm dừng' : 'Đã dừng')
-                  : 'Chưa có video'}
-              </span>
-            </div>
-
-            <TransportBar
-              canControl={canControl}
-              activationNeeded={pm.player.activationNeeded}
-              onActivate={() => pm.player.activationRef.current?.activate()}
-            />
-
-            {pm.player.waitingForAdvance && (
-              <p className="pm-now__handoff" role="status">
-                <Loader2 size={13} className="pm-spin" aria-hidden="true" /> Đang chuyển sang bài tiếp theo…
-              </p>
-            )}
-            {pm.player.otherTab && (
-              <p className="pm-now__handoff">
-                Tab này đang tắt tiếng để tránh trùng âm thanh.
-                {' '}
-                <button type="button" className="pm-link" onClick={pm.player.takeOver}>Phát ở tab này</button>
-              </p>
-            )}
-            {pm.player.notice && <p className="pm-search__note" role="status">{pm.player.notice}</p>}
-          </Card>
-
-          <PlaylistPanel canPlay={canControl} canQueue={canQueue} />
-
-          <Card className="pm-queue-card">
+          <Card className="pm-queue-card pm-view" hidden={!showQueue} aria-hidden={!showQueue} inert={!showQueue ? '' : undefined}>
             <div className="pm-queue-card__head">
-              <h2>Đang chờ · {session?.queue?.length || 0}</h2>
+              <h2><span className="pm-section-kicker">THỨ TỰ PHÁT</span>Hàng chờ <span className="pm-count">{queuedCount}</span></h2>
               {session?.playlist && (
                 <span className="pm-queue-card__source">
                   {session.playlist.title} · {session.playlist.mode === 'shuffle' ? 'ngẫu nhiên' : 'tuần tự'} · còn {session.playlist.remaining}/{session.playlist.total}
@@ -728,7 +801,7 @@ export default function PrivateMedia() {
               <AnimatedList className="pm-queue">
                 {session.queue.map((item, index) => (
                   <AnimatedListItem key={item.id} index={index} className="pm-queue__row">
-                    <span>{index + 1}</span>
+                    <span className="pm-queue__number">{String(index + 1).padStart(2, '0')}</span>
                     <strong>{item.title || item.videoId}</strong>
                     {item.source === 'playlist' && <em className="pm-queue__tag">playlist</em>}
                     {canControl && (
@@ -754,7 +827,7 @@ export default function PrivateMedia() {
                 ))}
               </AnimatedList>
             ) : (
-              <p className="pm-rail__note">Hàng chờ đang trống. Bài thêm thủ công luôn phát trước danh sách đang chạy.</p>
+              <p className="pm-rail__note">Chưa có bài trong hàng chờ. Khi tìm thấy bài muốn nghe sau, chọn “Hàng chờ”.</p>
             )}
 
             {session?.queue?.length > 0 && (
@@ -774,12 +847,26 @@ export default function PrivateMedia() {
               )}
             </div>
           </Card>
+          <div className="pm-view" hidden={!showListen} aria-hidden={!showListen} inert={!showListen ? '' : undefined}>
+            <PlaylistPanel canPlay={canControl} canQueue={canQueue} />
+          </div>
         </div>
 
-        <aside className="pm-rail">
+        <aside className="pm-rail pm-view" hidden={!showChat} aria-hidden={!showChat} inert={!showChat ? '' : undefined}>
           <ListeningRoom />
-          <ChatPanel userId={user?.id} />
+          <ChatPanel userId={user?.id} visible={showChat} />
+        </aside>
+      </div>
 
+      <section className="pm-management" aria-label="Thiết bị và quản lý">
+        <Button
+          type="button" variant="secondary" aria-expanded={toolsOpen} aria-controls="pm-management-content"
+          onClick={() => setToolsOpen((value) => !value)}
+        >
+          <MonitorSmartphone size={16} aria-hidden="true" /> Thiết bị &amp; quản lý
+        </Button>
+        <AnimatedCollapse isOpen={toolsOpen}>
+          <fieldset id="pm-management-content" className="pm-management__body" disabled={!toolsOpen} inert={!toolsOpen ? '' : undefined}>
           <Card className="pm-status">
             <h2 className="pm-rail__title">Kết nối</h2>
             <ul className="pm-status__list">
@@ -966,8 +1053,9 @@ export default function PrivateMedia() {
               )}
             </Card>
           )}
-        </aside>
-      </div>
+          </fieldset>
+        </AnimatedCollapse>
+      </section>
 
       <MiniPlayer
         open={miniOpen}

@@ -23,7 +23,7 @@ import {
  *   - the unread counter only grows while the panel is collapsed/off-screen
  *   - leaving the page marks the panel closed, so the badge keeps counting
  */
-export default function ChatPanel({ userId }) {
+export default function ChatPanel({ userId, visible = true }) {
   const { chat, notifications, socketConnected } = usePrivateMedia();
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -36,10 +36,10 @@ export default function ChatPanel({ userId }) {
   const registerOpen = chat.setOpen;
 
   useEffect(() => {
-    registerOpen(open);
+    registerOpen(visible && open);
     // The panel unmounting means the user cannot see it any more.
     return () => registerOpen(false);
-  }, [open, registerOpen]);
+  }, [visible, open, registerOpen]);
 
   const scrollToBottom = useCallback((behavior = 'auto') => {
     const node = listRef.current;
@@ -49,9 +49,9 @@ export default function ChatPanel({ userId }) {
 
   // Follow new messages only when the reader is already at the end.
   useEffect(() => {
-    if (!atBottomRef.current) return;
+    if (!visible || !open || !atBottomRef.current) return;
     scrollToBottom('smooth');
-  }, [chat.messages, scrollToBottom]);
+  }, [visible, open, chat.messages, scrollToBottom]);
 
   // A new day starts at the top of an empty feed, not at yesterday's scroll.
   useEffect(() => {
@@ -61,7 +61,7 @@ export default function ChatPanel({ userId }) {
 
   const onScroll = () => {
     const node = listRef.current;
-    if (!node) return;
+    if (!node || !visible || !open) return;
     const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
     atBottomRef.current = distance < 48;
     if (atBottomRef.current && chat.unread) chat.markRead();
@@ -256,6 +256,7 @@ export default function ChatPanel({ userId }) {
           })}
         </div>
 
+        <p id="pm-chat-audience" className="pm-chat__audience">Chat chung · mọi người có quyền Media đều đọc được.</p>
         <form className="pm-chat__form" onSubmit={submit}>
           <textarea
             value={draft}
@@ -263,6 +264,7 @@ export default function ChatPanel({ userId }) {
             onKeyDown={onKeyDown}
             placeholder="Nhắn cho mọi người…"
             aria-label="Nội dung tin nhắn"
+            aria-describedby="pm-chat-audience"
             rows={1}
             maxLength={1000}
           />

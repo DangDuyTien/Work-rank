@@ -1,7 +1,6 @@
 import React from 'react';
 import { Users } from 'lucide-react';
 import DefaultAvatar from '../DefaultAvatar';
-import { SegmentedControl } from '../ui';
 import { usePrivateMedia } from '../../context/PrivateMediaContext';
 import { useAuth } from '../../context/AuthContext';
 
@@ -15,7 +14,7 @@ import { useAuth } from '../../context/AuthContext';
  */
 export default function ListeningRoom() {
   const { user } = useAuth();
-  const { room, roomMode, setRoomMode, socketConnected } = usePrivateMedia();
+  const { room, roomMode, socketConnected } = usePrivateMedia();
   const participants = room?.participants || [];
   const count = participants.length;
   const shared = roomMode === 'shared';
@@ -29,16 +28,9 @@ export default function ListeningRoom() {
         </h2>
         <span className={`pm-room__live${socketConnected ? ' is-live' : ''}`}>
           <i aria-hidden="true" />
-          {count > 0 ? `${count} người đang nghe` : 'Chưa có ai'}
+          {!socketConnected ? 'Đang kết nối lại…' : count > 0 ? `${count} người trong phòng` : 'Phòng đang trống'}
         </span>
       </header>
-
-      <SegmentedControl
-        ariaLabel="Chế độ nghe"
-        value={roomMode}
-        onChange={setRoomMode}
-        options={[{ key: 'private', label: 'Nghe riêng' }, { key: 'shared', label: 'Nghe chung' }]}
-      />
 
       <div className="pm-room__people" role="list" aria-label="Thành viên đang nghe chung">
         {participants.map((person) => {
@@ -65,7 +57,7 @@ export default function ListeningRoom() {
             </div>
           );
         })}
-        {count === 0 && (
+        {socketConnected && count === 0 && (
           <p className="pm-room__empty">
             Chưa có ai trong phòng. Bật <strong>Nghe chung</strong> để mọi người thấy bạn.
           </p>

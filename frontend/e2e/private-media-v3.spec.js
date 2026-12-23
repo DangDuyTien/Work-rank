@@ -463,7 +463,7 @@ test('shared: both browsers auto-advance A → B → C without pressing Next', a
     expect(queued.status).toBe(200);
   }
 
-  await expect(b.page.locator('.pm-queue-card h2')).toContainText('Đang chờ · 2', { timeout: 10_000 });
+  await expect(b.page.locator('.pm-queue-card .pm-count')).toHaveText('2', { timeout: 10_000 });
 
   // Owner's player ends A → both tabs must show B.
   await a.page.evaluate(() => { window.__yt.time = 199; window.__ytEnd(); });
@@ -475,7 +475,7 @@ test('shared: both browsers auto-advance A → B → C without pressing Next', a
   await a.page.evaluate(() => { window.__yt.time = 199; window.__ytEnd(); });
   await expect(a.page.locator('.pm-now__meta h2')).toContainText('CCCCCCCCCCC', { timeout: 15_000 });
   await expect(b.page.locator('.pm-now__meta h2')).toContainText('CCCCCCCCCCC', { timeout: 15_000 });
-  await expect(b.page.locator('.pm-queue-card h2')).toContainText('Đang chờ · 0');
+  await expect(b.page.locator('.pm-queue-card .pm-count')).toHaveText('0');
 
   await a.context.close();
   await b.context.close();
@@ -650,4 +650,60 @@ test('a hidden tab gets a system notification whose click returns to the media p
 
   await friendPage.context.close();
   await context.close();
+});
+
+test('compact listening desk keeps drafts and search never starts or queues media by itself', async ({ browser, request }) => {
+  const owner = await loginAs(request, OWNER);
+  const { page, context } = await openApp(browser, owner, { room: 'private' });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const views = page.getByRole('group', { name: 'Hiển thị' });
+    await expect(views.getByRole('button', { name: 'Đang nghe' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.pm-now')).toBeVisible();
+    await expect(page.locator('.pm-queue-card')).toBeHidden();
+
+    const actions = [];
+    await page.route('**/api/private-media/youtube/resolve', (route) => route.fulfill({
+      json: { video: { videoId: 'wrkqa012345', title: 'Listening desk fixture' } },
+    }));
+    // This regression exercises our UI only: do not send any playback command to the server.
+    await page.route('**/api/private-media/commands', async (route) => {
+      if (route.request().method() === 'POST') actions.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ok: true } });
+    });
+
+    const search = page.getByLabel('Tìm video YouTube hoặc dán link');
+    await search.fill('https://youtu.be/wrkqa012345');
+    await search.press('Enter');
+    const result = page.locator('.pm-search ul.pm-results li.pm-result').filter({ hasText: 'Listening desk fixture' });
+    await expect(result).toBeVisible();
+    expect(actions.filter((entry) => ['LOAD_VIDEO', 'QUEUE_ADD'].includes(entry.action))).toEqual([]);
+
+    await views.getByRole('button', { name: /^Chat/ }).click();
+    const draft = page.getByLabel('Nội dung tin nhắn');
+    await expect(draft).toBeVisible();
+    await expect(page.locator('#pm-chat-audience')).toBeVisible();
+    await draft.fill('Bản nháp, không gửi.');
+    await views.getByRole('button', { name: /^Hàng chờ/ }).click();
+    await expect(page.locator('.pm-queue-card')).toBeVisible();
+    await expect(draft).toBeHidden();
+    await expect(page.locator('.pm-now')).toBeVisible();
+    await views.getByRole('button', { name: /^Chat/ }).click();
+    await expect(draft).toHaveValue('Bản nháp, không gửi.');
+    await views.getByRole('button', { name: 'Đang nghe' }).click();
+    await expect(result).toBeVisible();
+    await expect(search).toHaveValue('https://youtu.be/wrkqa012345');
+    expect(actions.filter((entry) => ['LOAD_VIDEO', 'QUEUE_ADD'].includes(entry.action))).toHaveLength(0);
+
+    await result.getByRole('button', { name: /vào hàng chờ/ }).click();
+    await expect.poll(() => actions.filter((entry) => ['LOAD_VIDEO', 'QUEUE_ADD'].includes(entry.action)).map((entry) => [entry.action, entry.payload.videoId])).toEqual([['QUEUE_ADD', 'wrkqa012345']]);
+    const tools = page.getByRole('button', { name: 'Thiết bị & quản lý' });
+    await expect(tools).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#pm-management-content')).toHaveAttribute('disabled', '');
+    await tools.click();
+    await expect(tools).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('#pm-management-content')).not.toHaveAttribute('disabled', '');
+  } finally {
+    await context.close();
+  }
 });

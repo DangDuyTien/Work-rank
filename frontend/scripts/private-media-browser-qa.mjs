@@ -97,6 +97,7 @@ async function run() {
   if (await searchInput.count()) {
     await searchInput.fill(EMBEDDABLE_VIDEO);
     await page.locator('.pm-search__form button[type="submit"]').click();
+    await page.locator('.pm-search ul.pm-results li').first().getByRole('button', { name: /^Phát/ }).click();
     await page.waitForTimeout(9000);
     const iframe = page.locator('iframe[src*="youtube.com/embed"]');
     const iframeCount = await iframe.count();
@@ -411,6 +412,7 @@ async function run() {
   const playInput = playPage.getByLabel('Tìm video YouTube hoặc dán link');
   await playInput.fill(EMBEDDABLE_VIDEO);
   await playPage.locator('.pm-search__form button[type="submit"]').click();
+  await playPage.locator('.pm-search ul.pm-results li').first().getByRole('button', { name: /^Phát/ }).click();
   await playPage.waitForTimeout(11000);
 
   const playback = await playPage.evaluate(async ({ api, token }) => {

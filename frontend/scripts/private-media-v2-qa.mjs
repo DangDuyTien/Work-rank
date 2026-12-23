@@ -641,7 +641,9 @@ try {
       };
     });
 
-    // Open/close the chat panel: the player must not reset.
+    // Navigate as a listener would; the transport must survive both the view switch and collapse.
+    const viewSwitch = A.page.getByRole('group', { name: 'Hiển thị' });
+    if (await viewSwitch.isVisible()) await viewSwitch.getByRole('button', { name: /^Chat/ }).click();
     const toggle = A.page.locator('.pm-chat__toggle');
     if (await toggle.isVisible()) {
       await toggle.click();
@@ -653,6 +655,7 @@ try {
     } else {
       mobileChecks.push({ width, layout });
     }
+    if (await viewSwitch.isVisible()) await viewSwitch.getByRole('button', { name: 'Đang nghe' }).click();
     const afterResize = await media(A.page);
     mobileChecks[mobileChecks.length - 1].mediaBefore = beforeResize?.currentTime;
     mobileChecks[mobileChecks.length - 1].mediaAfter = afterResize?.currentTime;

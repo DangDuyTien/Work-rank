@@ -64,10 +64,16 @@ try {
   const prior = (await a.request('session')).session;
   await b.page.getByLabel('Tìm video YouTube hoặc dán link').fill('https://www.youtube.com/watch?v=aqz-KE-bpKQ');
   await b.page.locator('.pm-search__form button[type="submit"]').click();
-  await until(async () => (await b.request('session')).session, (s) => s.queue.length === 1, 25000);
+  const result = b.page.locator('.pm-search ul.pm-results li.pm-result').first();
+  await result.waitFor({ state: 'visible' });
+  const afterSearch = (await b.request('session')).session;
+  assert.equal(afterSearch.currentQueueItemId, prior.currentQueueItemId);
+  assert.deepEqual(afterSearch.queue.map((item) => item.id), prior.queue.map((item) => item.id));
+  await result.getByRole('button', { name: /vào hàng chờ/ }).click();
+  await until(async () => (await b.request('session')).session, (s) => s.queue.length === prior.queue.length + 1, 25000);
   const queued = (await a.request('session')).session;
   assert.equal(queued.currentQueueItemId, prior.currentQueueItemId);
-  await a.page.locator('.pm-queue__row').first().waitFor(); pass('Pasted YouTube link through B UI queues without interrupting C');
+  await a.page.locator('.pm-queue__row').first().waitFor(); pass('Pasting is read-only; B explicitly adds the result without interrupting C');
   await a.page.getByRole('button', { name: 'Bài tiếp theo', exact: true }).click();
   await until(() => Promise.all([media(a.page), media(b.page)]), (vs) => vs.every((v) => v?.duration > 630 && v?.duration < 636 && v.readyState >= 3 && !v.paused && v.currentTime > .5));
   pass('Shared Next UI loads queued actual media on A/B');

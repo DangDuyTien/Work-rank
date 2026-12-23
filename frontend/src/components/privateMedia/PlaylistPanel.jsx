@@ -6,6 +6,7 @@ import {
 import { usePrivateMedia } from '../../context/PrivateMediaContext';
 import { privateMediaApi } from '../../services/privateMediaApi';
 import { formatTime } from './mediaTime';
+import { reorderedItemIds } from './playlistOrder';
 
 /**
  * DANH SÁCH PHÁT
@@ -99,12 +100,10 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
     }
   };
 
-  const move = async (index, direction) => {
-    const next = [...items];
-    const target = index + direction;
-    if (target < 0 || target >= next.length) return;
-    [next[index], next[target]] = [next[target], next[index]];
-    await playlists.reorder(detail.id, next.map((item) => item.id));
+  const move = async (itemId, neighbourId) => {
+    if (!detail?.editable || playlists.busy) return;
+    const ids = reorderedItemIds(items, itemId, neighbourId);
+    if (ids) await playlists.reorder(detail.id, ids);
   };
 
   const playingId = session?.video?.videoId;
@@ -368,10 +367,10 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
                   </button>
                   {detail.editable && (
                     <>
-                      <button type="button" disabled={index === 0 || playlists.busy} aria-label="Đưa lên" onClick={() => move(index, -1)}>
+                      <button type="button" disabled={index === 0 || playlists.busy} aria-label="Đưa lên" onClick={() => move(item.id, filteredItems[index - 1]?.id)}>
                         <ChevronUp size={14} aria-hidden="true" />
                       </button>
-                      <button type="button" disabled={index === filteredItems.length - 1 || playlists.busy} aria-label="Đưa xuống" onClick={() => move(index, 1)}>
+                      <button type="button" disabled={index === filteredItems.length - 1 || playlists.busy} aria-label="Đưa xuống" onClick={() => move(item.id, filteredItems[index + 1]?.id)}>
                         <ChevronDown size={14} aria-hidden="true" />
                       </button>
                       <button
