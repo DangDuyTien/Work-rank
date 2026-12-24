@@ -219,7 +219,10 @@ function registerPrivateMediaNamespace(io) {
       realtime.unregisterPlayer(socket.id, key);
       listenStats.onUserDisconnect(userId).catch(() => {});
       try {
-        const state = await sessions.setPlayerPresence(realtime.playerCount(key) > 0, userId, room);
+        const remaining = realtime.playerCount(key);
+        const state = remaining > 0
+          ? await sessions.setPlayerPresence(true, userId, room)
+          : await sessions.pauseOnLastPlayerLeave(userId, room);
         realtime.broadcastState(state, key);
         if (room === 'shared') {
           realtime.broadcastParticipants();

@@ -38,6 +38,7 @@ router.use(auth);
 router.get('/access', requirePrivateMedia('view'), asyncHandler(controller.getAccess));
 router.get('/status', requirePrivateMedia('view'), asyncHandler(controller.getStatus));
 router.get('/session', requirePrivateMedia('view'), asyncHandler(controller.getSessionState));
+router.post('/session/checkpoint', requirePrivateMedia('view'), privateMediaCommandLimiter, asyncHandler(controller.checkpointSession));
 
 // Player control
 router.post('/commands', requirePrivateMedia('view'), privateMediaCommandLimiter, asyncHandler(controller.issueCommand));

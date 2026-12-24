@@ -92,6 +92,26 @@ async function getSessionState(req, res) {
   }
 }
 
+/** POST /api/private-media/session/checkpoint — preserve exact playhead on tab close. */
+async function checkpointSession(req, res) {
+  try {
+    const { currentQueueItemId, revision, position } = req.body || {};
+    const result = await sessionService.checkpointPlayback({
+      userId: req.user.id,
+      room: roomOf(req),
+      currentQueueItemId,
+      revision,
+      position,
+    });
+    if (result.saved && result.state) {
+      realtime.broadcastState(result.state);
+    }
+    return res.status(200).json(result);
+  } catch (error) {
+    return fail(res, error);
+  }
+}
+
 /** POST /api/private-media/commands */
 async function issueCommand(req, res) {
   try {
@@ -699,6 +719,7 @@ module.exports = {
   getAccess,
   getStatus,
   getSessionState,
+  checkpointSession,
   issueCommand,
   searchYouTube,
   resolveYouTube,

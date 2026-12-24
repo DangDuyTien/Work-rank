@@ -79,6 +79,10 @@ function serializeSession(s) {
     serverReferenceTime: s.referenceTime, serverNow: Date.now(),
     queue: (s.queue || []).filter((q) => q.status === 'QUEUED').map(({ addedBy, ...q }, i) => ({ ...q, source: q.source || 'manual', position: i + 1 })),
     playlist: playlistSummary(s),
+    hasPrevious: Boolean(
+      (Array.isArray(s.playlistHistory) && s.playlistHistory.length > 0)
+      || (Array.isArray(s.queue) && s.queue.some((q) => q.status === 'PLAYED')),
+    ),
     autoplayEnabled: Boolean(s.autoplayEnabled),
     playerOnline: Boolean(s.playerOnline), controllerUserId: s.controllerUserId,
     participantCount: require('./realtime.service').playerCount(s.sessionKey),
@@ -493,7 +497,10 @@ async function issueCommand({ commandId, action, source = 'WEB', actorUserId, pa
     if (error.name === 'SequelizeUniqueConstraintError') fail('COMMAND_ID_CONFLICT', 'Mã lệnh đã được dùng', 409);
     throw error;
   });
-  if (!result.duplicate) await audit.record({ action: action === 'LOAD_VIDEO' ? 'VIDEO_SELECTED' : action, actorUserId, source, metadata: { commandId: key, sessionId: result.state.sessionId, videoId: result.state.video?.videoId } });
+  if (!result.duplicate) {
+    liveCheckpoints.delete(result.state?.sessionKey);
+    await audit.record({ action: action === 'LOAD_VIDEO' ? 'VIDEO_SELECTED' : action, actorUserId, source, metadata: { commandId: key, sessionId: result.state.sessionId, videoId: result.state.video?.videoId } });
+  }
   // Resume bookmark: which episode of which playlist this account reached.
   if (!result.duplicate && result.state?.playlist?.currentItemId && result.state?.video) {
     await require('./playlist.service').recordProgress({
@@ -519,14 +526,89 @@ async function setPlayerPresence(online, userId, room) {
     return serializeSession(s);
   });
 }
+// Latest live PLAYING position reported by an active player, keyed by sessionKey.
+// Kept strictly in memory so heartbeats never mutate DB status or rewind a seek;
+// consumed only when the last player tab closes/disconnects.
+const liveCheckpoints = new Map();
+
 async function syncPlayerProgress(payload, userId, room) {
   return transaction(async (t) => {
     const s = await getSession(userId, room, t);
+    const sameItem = payload.currentQueueItemId && payload.currentQueueItemId === s.currentQueueItemId;
     // Time/status belong to the server. Only learn duration for this exact track.
-    if (payload.currentQueueItemId === s.currentQueueItemId && !s.durationSeconds && payload.durationSeconds > 0) {
+    if (sameItem && !s.durationSeconds && payload.durationSeconds > 0) {
       s.durationSeconds = Math.round(number(payload.durationSeconds)); s.revision++;
       await s.save({ transaction: t });
     }
+    if (sameItem && Number(payload.playerState) === 1 && Number.isFinite(Number(payload.position))) {
+      liveCheckpoints.set(s.sessionKey, {
+        itemId: s.currentQueueItemId,
+        revision: Number(s.revision),
+        position: number(payload.position, 0, Number(s.durationSeconds) || 86400),
+        at: Date.now(),
+      });
+    }
+    return serializeSession(s);
+  });
+}
+
+/**
+ * Persist the exact playhead when a user closes/reloads their tab so reopening
+ * later resumes at the exact second they left off. Ignored if another player
+ * tab is still listening (shared room) or if the revision/item is stale.
+ */
+async function checkpointPlayback({ userId, room, currentQueueItemId, revision, position: reportedPosition } = {}) {
+  if (!access.hasPermission(await access.getEntitlement(userId), 'view')) fail('NOT_FOUND', 'Not found', 404);
+  const realtime = require('./realtime.service');
+  const key = await sessionKeyFor(userId, room);
+  if (realtime.playerCount(key) > 1) return { saved: false, reason: 'OTHER_PLAYERS_ACTIVE' };
+
+  return transaction(async (t) => {
+    const s = await getSession(userId, room, t);
+    if (!s.currentVideoId || !currentQueueItemId || currentQueueItemId !== s.currentQueueItemId) {
+      return { saved: false, reason: 'STALE_ITEM', state: serializeSession(s) };
+    }
+    if (revision !== undefined && revision !== null && Number(revision) !== Number(s.revision)) {
+      return { saved: false, reason: 'STALE_REVISION', state: serializeSession(s) };
+    }
+    const pos = Number(reportedPosition);
+    if (!Number.isFinite(pos) || pos < 0) {
+      return { saved: false, reason: 'INVALID_POSITION', state: serializeSession(s) };
+    }
+    const clamped = number(pos, 0, Number(s.durationSeconds) || 86400);
+    s.currentTime = clamped;
+    s.referenceTime = new Date();
+    if (s.status === 'PLAYING') s.status = 'PAUSED';
+    s.revision++;
+    await s.save({ transaction: t });
+    liveCheckpoints.delete(s.sessionKey);
+    return { saved: true, state: serializeSession(s) };
+  });
+}
+
+/**
+ * Called when the very last player socket for a session disconnects.
+ * Freezes the playhead (using the last verified live checkpoint if available)
+ * and pauses playback so reopening hours later never skips past the track.
+ */
+async function pauseOnLastPlayerLeave(userId, room) {
+  return transaction(async (t) => {
+    const s = await getSession(userId, room, t);
+    if (s.currentVideoId && s.status === 'PLAYING') {
+      const cp = liveCheckpoints.get(s.sessionKey);
+      const validCp = cp
+        && cp.itemId === s.currentQueueItemId
+        && Number(cp.revision) === Number(s.revision);
+      const savedPos = validCp ? cp.position : position(s);
+      s.currentTime = number(savedPos, 0, Number(s.durationSeconds) || 86400);
+      s.referenceTime = new Date();
+      s.status = 'PAUSED';
+      s.revision++;
+    }
+    s.playerOnline = false;
+    s.playerLastSeenAt = new Date();
+    await s.save({ transaction: t });
+    liveCheckpoints.delete(s.sessionKey);
     return serializeSession(s);
   });
 }
@@ -627,6 +709,7 @@ async function autoAdvance({ userId, room, currentQueueItemId, errorCode, eventI
   }
 
   // Bookmark outside the transaction: one write, never inside the session lock.
+  if (result.state?.sessionKey) liveCheckpoints.delete(result.state.sessionKey);
   if (result.state?.playlist?.currentItemId && result.state?.video) {
     await require('./playlist.service').recordProgress({
       playlistId: result.state.playlist.id,
@@ -676,7 +759,7 @@ module.exports = {
   ACTIONS, ACTION_LIST, PrivateMediaCommandError, DEFAULT_SESSION_KEY, SHARED_ROOM_KEY,
   normalizeRoom, sessionKeyFor, getSession, getSessionById, getSessionState, serializeSession,
   getChatAnchorSession, resetChatAnchorCache, ensureAutoplayColumn,
-  issueCommand, acknowledgeCommand, setPlayerPresence, syncPlayerProgress, autoAdvance,
+  issueCommand, acknowledgeCommand, setPlayerPresence, syncPlayerProgress, checkpointPlayback, pauseOnLastPlayerLeave, autoAdvance,
   recentCommands, recentVideos, normalizeVideoId, syncActiveCycle,
   // exported for tests
   buildCycle, advance, hasUpcomingTrack, autoplayExcludeIds,

@@ -67,6 +67,33 @@ export const privateMediaApi = {
     return res.data;
   },
 
+  /**
+   * Persist the exact playhead as the tab is closing/reloading. Uses `fetch`
+   * with `keepalive: true` so the browser delivers it during page teardown.
+   */
+  checkpointSession({ currentQueueItemId, revision, position }) {
+    if (!currentQueueItemId || typeof window === 'undefined' || typeof fetch !== 'function') return;
+    const token = (() => { try { return localStorage.getItem('token'); } catch { return null; } })();
+    if (!token) return;
+    const baseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_URL) || '';
+    try {
+      fetch(`${baseUrl}${BASE}/session/checkpoint`, {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+          'X-PM-Room': roomMode,
+        },
+        body: JSON.stringify({
+          currentQueueItemId,
+          revision,
+          position: Math.max(0, Number(position) || 0),
+        }),
+      }).catch(() => {});
+    } catch { /* teardown best-effort */ }
+  },
+
   async sendCommand({ commandId, action, payload }) {
     const res = await api.post(`${BASE}/commands`, { commandId, action, payload });
     return res.data;

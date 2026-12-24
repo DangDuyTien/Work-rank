@@ -103,10 +103,19 @@ const AUDIT_LABEL = {
  * The transport is its own component so the 1s clock only re-renders this bar,
  * never the page, the chat or the playlist library.
  */
-function TransportBar({ canControl, activationNeeded, onActivate }) {
-  const { session, seekTo, sendCommand, volume } = usePrivateMedia();
+function TransportBar({ canControl, activationNeeded, onActivate, nextTitle }) {
+  const { session, seekTo, sendCommand, volume, busyAction } = usePrivateMedia();
   const currentTime = useMediaClock(session);
   const duration = Number(session?.durationSeconds) || Number(session?.video?.durationSeconds) || 0;
+  const hasPrevious = Boolean(session?.hasPrevious);
+  const hasNext = Boolean(
+    session?.video && (
+      (session.queue?.length || 0) > 0
+      || session.playlist?.next
+      || session.playlist?.repeat === 'all'
+      || session.autoplayEnabled
+    ),
+  );
 
   return (
     <div className="pm-inline-bar">
@@ -122,6 +131,11 @@ function TransportBar({ canControl, activationNeeded, onActivate }) {
             variant="inline"
             showVolume={false}
             showSeek
+            showTrackNav
+            hasPrevious={hasPrevious}
+            hasNext={hasNext}
+            nextTitle={nextTitle}
+            busyAction={busyAction}
             session={session ? { ...session, currentTime } : null}
             canControl={canControl}
             onCommand={(action, payload) => (action === 'SEEK' ? seekTo(payload?.position) : sendCommand(action, payload))}
@@ -627,19 +641,34 @@ export default function PrivateMedia() {
               canControl={canControl}
               activationNeeded={pm.player.activationNeeded}
               onActivate={() => pm.player.activationRef.current?.activate()}
+              nextTitle={nextTrack?.title || suggestedNext?.title || null}
             />
 
             {(nextTrack || autoplayEnabled) && (
               <div className="pm-now__up-next">
                 <SkipForward size={14} aria-hidden="true" />
                 <span>{nextTrack ? 'Tiếp theo' : 'Gợi ý'}</span>
-                <strong>
+                <strong title={nextTrack?.title || suggestedNext?.title || ''}>
                   {nextTrack
                     ? (nextTrack.title || nextTrack.videoId)
                     : suggestedLoading
                       ? 'Đang tìm video gợi ý…'
                       : (suggestedNext?.title || suggestedNext?.videoId || 'Tự chuyển video gợi ý khi hết bài')}
                 </strong>
+                {canControl && session?.video && (
+                  <button
+                    type="button"
+                    className="pm-now__next-btn"
+                    disabled={pm.busyAction === 'NEXT'}
+                    onClick={() => pm.sendCommand('NEXT')}
+                    title="Chuyển ngay sang bài tiếp theo"
+                  >
+                    {pm.busyAction === 'NEXT'
+                      ? <Loader2 size={12} className="pm-spin" aria-hidden="true" />
+                      : <SkipForward size={12} aria-hidden="true" />}
+                    Tiếp theo
+                  </button>
+                )}
               </div>
             )}
 

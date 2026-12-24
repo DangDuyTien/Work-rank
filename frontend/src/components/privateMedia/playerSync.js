@@ -127,7 +127,7 @@ export function decidePlayerAction(input) {
       return { type: 'none', reason: nearEnd ? 'NEAR_END' : 'IN_SYNC' };
     }
     if (blocked) return { type: 'none', reason: 'AUTOPLAY_BLOCKED' };
-    return { type: 'play', reason: 'NOT_PLAYING' };
+    return { type: 'play', reason: 'NOT_PLAYING', position: target };
   }
 
   if (session.status === 'PAUSED' && playerState !== YT_STATE.PAUSED && playerState !== YT_STATE.CUED) {

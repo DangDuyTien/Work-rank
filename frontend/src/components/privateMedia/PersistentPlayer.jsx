@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { expectedPosition } from './mediaTime';
+import { privateMediaApi } from '../../services/privateMediaApi';
 import {
   ADVANCE_STALL_MS, decidePlayerAction, shouldReportEnded, YT_STATE,
 } from './playerSync';
@@ -180,6 +181,12 @@ export default function PersistentPlayer({
         player.seekTo?.(decision.position, true);
         break;
       case 'play':
+        // After reopening a tab from a paused checkpoint, some browsers cue at
+        // 0s briefly before playing. Seek explicitly when significantly off.
+        if (decision.position > 1 && Math.abs((player.getCurrentTime?.() || 0) - decision.position) > 2.5) {
+          lastSeekRef.current = Date.now();
+          player.seekTo?.(decision.position, true);
+        }
         player.playVideo?.();
         break;
       case 'pause':
@@ -356,6 +363,33 @@ export default function PersistentPlayer({
     }, 3000);
     return () => clearInterval(timer);
   }, [ready, apply]);
+
+  useEffect(() => {
+    if (!ready) return undefined;
+    const saveCheckpoint = () => {
+      const player = playerRef.current;
+      const state = live.current.session;
+      const itemId = state?.currentQueueItemId;
+      if (!player || !itemId || !state?.video) return;
+      // Never overwrite a saved position with 0 from an unloaded/ended player.
+      if (endedRef.current.itemId === itemId) return;
+      const playerState = player.getPlayerState?.();
+      if (![YT_STATE.PLAYING, YT_STATE.PAUSED, YT_STATE.BUFFERING].includes(playerState)) return;
+      const pos = player.getCurrentTime?.();
+      if (!Number.isFinite(pos) || pos < 0) return;
+      privateMediaApi.checkpointSession({
+        currentQueueItemId: itemId,
+        revision: state.sessionRevision,
+        position: pos,
+      });
+    };
+    window.addEventListener('pagehide', saveCheckpoint);
+    window.addEventListener('beforeunload', saveCheckpoint);
+    return () => {
+      window.removeEventListener('pagehide', saveCheckpoint);
+      window.removeEventListener('beforeunload', saveCheckpoint);
+    };
+  }, [ready]);
 
   useEffect(() => { onActivationNeeded?.(needsActivation); }, [needsActivation, onActivationNeeded]);
   useEffect(() => { onWaitingAdvance?.(waitingAdvance); }, [waitingAdvance, onWaitingAdvance]);

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Pause, Play, RotateCcw, RotateCw, Square, Volume1, Volume2 } from 'lucide-react';
+import {
+  Loader2, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Square, Volume1, Volume2,
+} from 'lucide-react';
 
 /**
  * PRIVATE MEDIA — MEDIA CONTROLS
@@ -212,10 +214,26 @@ const VOLUME_STEP = 10;
  * every extra element makes the bar bigger and more conspicuous. The state is
  * shared with the page, so the play/pause icon always reflects reality.
  */
-export function MediaControls({ session, canControl, onCommand, volume = 70, onVolume, variant = 'mini', showVolume = true, showSeek = false }) {
+export function MediaControls({
+  session,
+  canControl,
+  onCommand,
+  volume = 70,
+  onVolume,
+  variant = 'mini',
+  showVolume = true,
+  showSeek = false,
+  showTrackNav = false,
+  hasPrevious = false,
+  hasNext = false,
+  nextTitle = null,
+  busyAction = null,
+}) {
   const video = session?.video || null;
   const playing = session?.status === 'PLAYING';
   const disabled = !canControl || !video;
+  const prevBusy = busyAction === 'PREVIOUS';
+  const nextBusy = busyAction === 'NEXT';
 
   // Volume works even with nothing loaded, so it only needs control permission.
   const changeVolume = (delta) => {
@@ -231,6 +249,14 @@ export function MediaControls({ session, canControl, onCommand, volume = 70, onV
     onCommand('SEEK', { position: Math.round(clamped) });
   };
 
+  const nextTooltip = !hasNext
+    ? 'Chưa có bài tiếp theo'
+    : nextTitle
+      ? `Bài tiếp theo: ${nextTitle}`
+      : session?.autoplayEnabled
+        ? 'Bài tiếp theo (gợi ý YouTube)'
+        : 'Bài tiếp theo';
+
   return (
     <div className={variant === 'inline' ? 'pm-inline' : 'pm-mini'}>
       {showVolume && (
@@ -243,6 +269,18 @@ export function MediaControls({ session, canControl, onCommand, volume = 70, onV
           title={`Nhỏ hơn (${volume}%)`}
         >
           <Volume1 size={13} aria-hidden="true" />
+        </button>
+      )}
+      {showTrackNav && (
+        <button
+          type="button"
+          className="pm-mini__btn is-nav"
+          onClick={() => onCommand('PREVIOUS')}
+          disabled={disabled || !hasPrevious || prevBusy}
+          aria-label="Bài trước"
+          title={hasPrevious ? 'Bài trước' : 'Chưa có bài trước đó'}
+        >
+          {prevBusy ? <Loader2 size={13} className="pm-spin" aria-hidden="true" /> : <SkipBack size={14} aria-hidden="true" />}
         </button>
       )}
       {showSeek && (
@@ -267,16 +305,6 @@ export function MediaControls({ session, canControl, onCommand, volume = 70, onV
       >
         {playing ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
       </button>
-      <button
-        type="button"
-        className="pm-mini__btn"
-        onClick={() => onCommand('STOP')}
-        disabled={disabled}
-        aria-label="Dừng"
-        title="Dừng"
-      >
-        <Square size={11} aria-hidden="true" />
-      </button>
       {showSeek && (
         <button
           type="button"
@@ -289,6 +317,29 @@ export function MediaControls({ session, canControl, onCommand, volume = 70, onV
           <RotateCw size={13} aria-hidden="true" />
         </button>
       )}
+      {showTrackNav && (
+        <button
+          type="button"
+          className="pm-mini__btn is-nav is-next"
+          onClick={() => onCommand('NEXT')}
+          disabled={disabled || !hasNext || nextBusy}
+          aria-label={nextTooltip}
+          title={nextTooltip}
+        >
+          {nextBusy ? <Loader2 size={13} className="pm-spin" aria-hidden="true" /> : <SkipForward size={14} aria-hidden="true" />}
+        </button>
+      )}
+      {showTrackNav && <span className="pm-inline__divider" aria-hidden="true" />}
+      <button
+        type="button"
+        className="pm-mini__btn"
+        onClick={() => onCommand('STOP')}
+        disabled={disabled}
+        aria-label="Dừng"
+        title="Dừng"
+      >
+        <Square size={11} aria-hidden="true" />
+      </button>
       {showVolume && (
         <button
           type="button"
