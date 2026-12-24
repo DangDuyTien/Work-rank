@@ -501,3 +501,52 @@ test('playlist progress is bookmarked per account and survives a new session', a
   assert.equal(resumed.state.video.videoId, items[4].videoId);
   assert.equal(resumed.state.playlist.currentItemId, items[4].id);
 });
+
+test('importing and loading a 1000-item playlist is not truncated at 500', async () => {
+  const youtube = require('../src/services/privateMedia/youtube.service');
+  const origFetchPlaylist = youtube.fetchPlaylist;
+  let requestedMax = null;
+
+  const sampleItems = Array.from({ length: 1000 }, (_, i) => ({
+    videoId: `vid${String(i).padStart(8, '0')}`,
+    title: `Tập ${i + 1}`,
+    channelTitle: 'Test Channel',
+    thumbnailUrl: `https://i.ytimg.com/vi/vid${String(i).padStart(8, '0')}/mqdefault.jpg`,
+    durationSeconds: 1200,
+    position: i,
+    available: true,
+    unavailableReason: null,
+  }));
+
+  youtube.fetchPlaylist = async ({ maxItems }) => {
+    requestedMax = maxItems;
+    return {
+      playlistId: 'PL1000TEST00001',
+      title: '1000 Tập Test',
+      channelTitle: 'Test Channel',
+      coverUrl: sampleItems[0].thumbnailUrl,
+      declaredCount: sampleItems.length,
+      items: sampleItems.slice(0, maxItems),
+      skipped: 0,
+    };
+  };
+
+  try {
+    const result = await playlists.importPlaylist({
+      userId: owner.id,
+      input: 'https://www.youtube.com/playlist?list=PL1000TEST00001',
+      visibility: 'private',
+    });
+    assert.ok(requestedMax >= 1000, `expected maxItems >= 1000, got ${requestedMax}`);
+    assert.equal(result.imported, 1000);
+    assert.equal(result.playlist.itemCount, 1000);
+    assert.equal(result.playlist.items.length, 1000);
+
+    const playable = await playlists.getPlayablePlaylist(result.playlist.id);
+    assert.equal(playable.items.length, 1000);
+
+    await playlists.deletePlaylist({ userId: owner.id, playlistId: result.playlist.id });
+  } finally {
+    youtube.fetchPlaylist = origFetchPlaylist;
+  }
+});

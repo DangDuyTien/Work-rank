@@ -471,7 +471,7 @@ function parsePlaylistId(input) {
  * `nextPageToken` so a 200-item list is never truncated to the first page.
  * Every item is checked for public + embeddable before it is offered for import.
  */
-async function fetchPlaylist({ playlistId, maxItems = 500 } = {}) {
+async function fetchPlaylist({ playlistId, maxItems = 5000 } = {}) {
   if (!hasApiKey()) {
     throw new YouTubeUnavailableError('YOUTUBE_SEARCH_UNAVAILABLE', 'Chưa cấu hình YOUTUBE_API_KEY nên không nhập được playlist.', 503);
   }

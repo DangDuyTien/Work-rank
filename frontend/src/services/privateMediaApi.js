@@ -197,6 +197,12 @@ export const privateMediaApi = {
   },
 
   // ── Shared listening chat ────────────────────────────────────────────────
+  /** Who is in the shared listening room right now. */
+  async getListenStats({ scope = 'all', limit = 20 } = {}) {
+    const res = await api.get(`${BASE}/stats`, { params: { scope, limit }, dedupe: false });
+    return res.data;
+  },
+
   async listChat({ limit = 30, before = null, after = null } = {}) {
     const res = await api.get(`${BASE}/chat`, {
       params: { limit, ...(before ? { before } : {}), ...(after ? { after } : {}) },

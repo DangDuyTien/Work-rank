@@ -26,7 +26,9 @@ const youtube = require('./youtube.service');
 const sessions = require('./session.service');
 const transaction = require('../typingTransaction');
 
-const MAX_ITEMS = 500;
+// YouTube playlists support up to 5,000 videos.
+const MAX_ITEMS = 5000;
+const BULK_INSERT_CHUNK = 500;
 const MAX_PLAYLISTS_PER_USER = 50;
 
 class PlaylistError extends Error {
@@ -348,7 +350,12 @@ async function importPlaylist({ userId, input, title, visibility = 'private' }) 
     unavailableReason: item.unavailableReason,
     addedByUserId: Number(userId),
   }));
-  if (created.length) await PlaylistItem.bulkCreate(created);
+  for (let i = 0; i < created.length; i += BULK_INSERT_CHUNK) {
+    // Chunk inserts so large (1,000–5,000 item) imports stay well below DB
+    // parameter and packet limits on both MySQL and SQLite.
+    // eslint-disable-next-line no-await-in-loop
+    await PlaylistItem.bulkCreate(created.slice(i, i + BULK_INSERT_CHUNK));
+  }
   await row.update({ itemCount: created.length });
 
   const items = await PlaylistItem.findAll({ where: { playlistId: row.id }, order: [['position', 'ASC'], ['id', 'ASC']] });
@@ -398,7 +405,7 @@ async function seedCuratedCatalog({ force = false } = {}) {
     const row = existing || await Playlist.create(payload);
     if (existing) await existing.update(payload);
     await PlaylistItem.destroy({ where: { playlistId: row.id } });
-    await PlaylistItem.bulkCreate(entry.items.map((item) => ({
+    const rows = entry.items.map((item) => ({
       playlistId: row.id,
       videoId: item.videoId,
       title: item.title,
@@ -409,13 +416,18 @@ async function seedCuratedCatalog({ force = false } = {}) {
       position: item.position,
       available: item.available !== false,
       unavailableReason: item.unavailableReason || null,
-    })));
+    }));
+    for (let i = 0; i < rows.length; i += BULK_INSERT_CHUNK) {
+      // eslint-disable-next-line no-await-in-loop
+      await PlaylistItem.bulkCreate(rows.slice(i, i + BULK_INSERT_CHUNK));
+    }
     applied.push({ slug: entry.slug, items: entry.items.length, skipped: false });
   }
   return applied;
 }
 
 module.exports = {
+  MAX_ITEMS,
   PlaylistError,
   serializePlaylist,
   serializeItem,

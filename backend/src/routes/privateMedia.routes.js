@@ -72,6 +72,9 @@ router.post('/chat', requirePrivateMedia('view'), privateMediaChatLimiter, async
 // Who is in the shared listening room (deduplicated by account).
 router.get('/participants', requirePrivateMedia('view'), asyncHandler(controller.getParticipants));
 
+// Listening streak & duration leaderboard.
+router.get('/stats', requirePrivateMedia('view'), asyncHandler(controller.getListenStats));
+
 // Access management — owner only, no delegation of this permission
 router.get('/grants', requirePrivateMedia('manage_access'), asyncHandler(controller.listGrants));
 router.post('/grants', requirePrivateMedia('manage_access'), asyncHandler(controller.createGrant));

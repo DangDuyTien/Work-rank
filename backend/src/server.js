@@ -84,6 +84,7 @@ async function start() {
   // the rest of Work Rank, and it must never fall back to a permissive mode.
   try {
     await require('./services/privateMedia/session.service').ensureAutoplayColumn(sequelize);
+    await require('./services/privateMedia/listenStats.service').ensureListenStatsSchema(sequelize);
     require('./sockets/privateMedia').registerPrivateMediaNamespace(io);
     const accessService = require('./services/privateMedia/access.service');
     const ownerUserId = await accessService.resolveOwnerUserId({ force: true });

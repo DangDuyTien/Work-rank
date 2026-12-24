@@ -10,6 +10,7 @@ const devices = require('../services/privateMedia/device.service');
 const audit = require('../services/privateMedia/audit.service');
 const chats = require('../services/privateMedia/chat.service');
 const chatClock = require('../services/privateMedia/chatClock.service');
+const listenStats = require('../services/privateMedia/listenStats.service');
 const NAMESPACE = '/private-media';
 
 function registerPrivateMediaNamespace(io) {
@@ -108,6 +109,8 @@ function registerPrivateMediaNamespace(io) {
         if (!await authorized()) return;
         const state = await sessions.syncPlayerProgress(payload, userId, room);
         socket.emit('private-media:state', state);
+        // Track listening duration and daily streak from server-side clock.
+        listenStats.recordHeartbeat({ userId, playerState: payload.playerState }).catch(() => {});
       } catch { /* progress is advisory */ }
     });
     /**
@@ -214,6 +217,7 @@ function registerPrivateMediaNamespace(io) {
       if (!isPlayer) return;
       isPlayer = false;
       realtime.unregisterPlayer(socket.id, key);
+      listenStats.onUserDisconnect(userId).catch(() => {});
       try {
         const state = await sessions.setPlayerPresence(realtime.playerCount(key) > 0, userId, room);
         realtime.broadcastState(state, key);

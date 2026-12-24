@@ -22,6 +22,7 @@ const audit = require('../services/privateMedia/audit.service');
 const playlistService = require('../services/privateMedia/playlist.service');
 const chatService = require('../services/privateMedia/chat.service');
 const chatClock = require('../services/privateMedia/chatClock.service');
+const listenStatsService = require('../services/privateMedia/listenStats.service');
 
 function fail(res, error, fallbackMessage = 'Không thực hiện được yêu cầu') {
   const status = Number(error?.status) || 500;
@@ -577,6 +578,20 @@ async function getParticipants(req, res) {
   }
 }
 
+/** GET /api/private-media/stats?scope=all|today&limit=20 — streak & leaderboard. */
+async function getListenStats(req, res) {
+  try {
+    const scope = String(req.query.scope || 'all').toLowerCase() === 'today' ? 'today' : 'all';
+    return res.status(200).json(await listenStatsService.getLeaderboard({
+      userId: req.user.id,
+      scope,
+      limit: req.query.limit || 20,
+    }));
+  } catch (error) {
+    return fail(res, error);
+  }
+}
+
 /** GET /api/private-media/chat?before=&after=&limit= */
 async function listChat(req, res) {
   try {
@@ -716,5 +731,6 @@ module.exports = {
   markChatRead,
   sendChat,
   getParticipants,
+  getListenStats,
   deviceCommand,
 };
