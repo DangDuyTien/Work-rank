@@ -76,6 +76,10 @@ router.get('/participants', requirePrivateMedia('view'), asyncHandler(controller
 // Listening streak & duration leaderboard.
 router.get('/stats', requirePrivateMedia('view'), asyncHandler(controller.getListenStats));
 
+// Chợ Công Sở — office goods trading game funded by verified listening time.
+router.get('/market', requirePrivateMedia('view'), asyncHandler(controller.getMarket));
+router.post('/market/trade', requirePrivateMedia('view'), privateMediaCommandLimiter, asyncHandler(controller.tradeMarket));
+
 // Access management — owner only, no delegation of this permission
 router.get('/grants', requirePrivateMedia('manage_access'), asyncHandler(controller.listGrants));
 router.post('/grants', requirePrivateMedia('manage_access'), asyncHandler(controller.createGrant));

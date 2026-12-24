@@ -102,7 +102,7 @@ function nextStreakState(stat, day) {
  * Record one live playback heartbeat from an active player socket.
  * Returns `{ creditedSeconds, flushed }`.
  */
-async function recordHeartbeat({ userId, playerState, now = Date.now() }) {
+async function recordHeartbeat({ userId, playerState, room = 'private', now = Date.now() }) {
   const uid = Number(userId);
   if (!uid) return { creditedSeconds: 0, flushed: false };
 
@@ -123,8 +123,9 @@ async function recordHeartbeat({ userId, playerState, now = Date.now() }) {
   }
 
   const today = chatTime.dayKey(new Date(now));
+  const normalizedRoom = room === 'shared' ? 'shared' : 'private';
   if (!buf) {
-    buf = { lastAt: now, pendingMs: 0, day: today, lastBroadcastAt: 0 };
+    buf = { lastAt: now, pendingMs: 0, day: today, room: normalizedRoom, lastBroadcastAt: 0 };
     buffers.set(uid, buf);
     return { creditedSeconds: 0, flushed: false };
   }
@@ -132,10 +133,12 @@ async function recordHeartbeat({ userId, playerState, now = Date.now() }) {
   // Day rolled over while listening: flush yesterday's buffer first.
   if (buf.day !== today) {
     await flushUser(uid, now);
-    buf = { lastAt: now, pendingMs: 0, day: today, lastBroadcastAt: buf.lastBroadcastAt };
+    buf = { lastAt: now, pendingMs: 0, day: today, room: normalizedRoom, lastBroadcastAt: buf.lastBroadcastAt };
     buffers.set(uid, buf);
     return { creditedSeconds: 0, flushed: true };
   }
+
+  buf.room = normalizedRoom;
 
   if (buf.lastAt == null) {
     buf.lastAt = now;
@@ -167,9 +170,10 @@ async function flushUser(userId, now = Date.now()) {
   if (wholeSeconds <= 0) return false;
 
   const day = buf.day || chatTime.dayKey(new Date(now));
+  const room = buf.room || 'private';
   buf.pendingMs -= wholeSeconds * 1000;
 
-  await creditListeningSeconds({ userId: uid, day, seconds: wholeSeconds });
+  await creditListeningSeconds({ userId: uid, day, seconds: wholeSeconds, room });
 
   if (now - (buf.lastBroadcastAt || 0) >= 20_000) {
     buf.lastBroadcastAt = now;
@@ -193,12 +197,12 @@ async function onUserDisconnect(userId) {
  * Atomically add `seconds` to `(userId, day)` and update total + daily streak.
  * Exported directly so tests can seed multi-day listening histories cleanly.
  */
-async function creditListeningSeconds({ userId, day = chatTime.dayKey(), seconds }) {
+async function creditListeningSeconds({ userId, day = chatTime.dayKey(), seconds, room = 'private' }) {
   const uid = Number(userId);
   const delta = Math.max(0, Math.round(Number(seconds) || 0));
   if (!uid || !delta || !chatTime.isDayKey(day)) return null;
 
-  return transaction(async (t) => {
+  const updated = await transaction(async (t) => {
     const [dayRow] = await ListenDay.findOrCreate({
       where: { userId: uid, day },
       defaults: { seconds: 0 },
@@ -232,6 +236,17 @@ async function creditListeningSeconds({ userId, day = chatTime.dayKey(), seconds
       lastListenDay: patch.lastListenDay ?? stat.lastListenDay ?? null,
     };
   });
+
+  // Credit 200đ/min listening reward outside the stats lock (best-effort).
+  if (updated) {
+    await require('./market.service').creditListeningReward({
+      userId: uid,
+      seconds: delta,
+      currentStreak: updated.currentStreak,
+      room,
+    }).catch(() => {});
+  }
+  return updated;
 }
 
 /** Return the leaderboard + caller's personal summary (including 7-day streak strip). */

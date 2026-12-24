@@ -224,9 +224,20 @@ export const privateMediaApi = {
   },
 
   // ── Shared listening chat ────────────────────────────────────────────────
-  /** Who is in the shared listening room right now. */
+  /** Listening streak & duration leaderboard. */
   async getListenStats({ scope = 'all', limit = 20 } = {}) {
     const res = await api.get(`${BASE}/stats`, { params: { scope, limit }, dedupe: false });
+    return res.data;
+  },
+
+  /** Chợ Công Sở live prices, wallet, holdings and wealth leaderboard. */
+  async getMarket({ limit = 15 } = {}) {
+    const res = await api.get(`${BASE}/market`, { params: { limit }, dedupe: false });
+    return res.data;
+  },
+
+  async tradeMarket({ itemKey, side, quantity }) {
+    const res = await api.post(`${BASE}/market/trade`, { itemKey, side, quantity });
     return res.data;
   },
 

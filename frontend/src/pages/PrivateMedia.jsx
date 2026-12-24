@@ -14,6 +14,7 @@ import VolumeBar from '../components/privateMedia/VolumeBar';
 import ChatPanel from '../components/privateMedia/ChatPanel';
 import ListeningRoom from '../components/privateMedia/ListeningRoom';
 import ListeningStats from '../components/privateMedia/ListeningStats';
+import OfficeMarket from '../components/privateMedia/OfficeMarket';
 import PlaylistPanel from '../components/privateMedia/PlaylistPanel';
 import { formatTime } from '../components/privateMedia/mediaTime';
 import useMediaClock from '../hooks/useMediaClock';
@@ -986,6 +987,7 @@ export default function PrivateMedia() {
         <aside className="pm-rail pm-view" hidden={!showChat} aria-hidden={!showChat} inert={!showChat ? '' : undefined}>
           <ListeningRoom />
           <ListeningStats />
+          <OfficeMarket />
           <ChatPanel userId={user?.id} visible={showChat} />
         </aside>
       </div>

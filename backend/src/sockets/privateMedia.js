@@ -109,8 +109,8 @@ function registerPrivateMediaNamespace(io) {
         if (!await authorized()) return;
         const state = await sessions.syncPlayerProgress(payload, userId, room);
         socket.emit('private-media:state', state);
-        // Track listening duration and daily streak from server-side clock.
-        listenStats.recordHeartbeat({ userId, playerState: payload.playerState }).catch(() => {});
+        // Track listening duration, daily streak, and 200đ/min market reward.
+        listenStats.recordHeartbeat({ userId, playerState: payload.playerState, room }).catch(() => {});
       } catch { /* progress is advisory */ }
     });
     /**

@@ -23,6 +23,7 @@ const playlistService = require('../services/privateMedia/playlist.service');
 const chatService = require('../services/privateMedia/chat.service');
 const chatClock = require('../services/privateMedia/chatClock.service');
 const listenStatsService = require('../services/privateMedia/listenStats.service');
+const marketService = require('../services/privateMedia/market.service');
 
 function fail(res, error, fallbackMessage = 'Không thực hiện được yêu cầu') {
   const status = Number(error?.status) || 500;
@@ -667,12 +668,41 @@ async function sendChat(req, res) {
   }
 }
 
+/** GET /api/private-media/market — Chợ Công Sở live prices, wallet & leaderboard. */
+async function getMarket(req, res) {
+  try {
+    return res.status(200).json(await marketService.getMarketState({
+      userId: req.user.id,
+      room: roomOf(req),
+      limit: req.query.limit || 15,
+    }));
+  } catch (error) {
+    return fail(res, error);
+  }
+}
+
+/** POST /api/private-media/market/trade — { itemKey, side: 'buy'|'sell', quantity } */
+async function tradeMarket(req, res) {
+  try {
+    const { itemKey, side, quantity } = req.body || {};
+    return res.status(200).json(await marketService.executeTrade({
+      userId: req.user.id,
+      itemKey,
+      side,
+      quantity,
+    }));
+  } catch (error) {
+    return fail(res, error);
+  }
+}
+
 /**
  * POST /api/private-media/device/commands
  *
  * Hotkey path. Authenticated by device token (never by a user JWT), scoped to
  * the device owner, and re-checked against the live entitlement on every call.
- */async function deviceCommand(req, res) {
+ */
+async function deviceCommand(req, res) {
   try {
     // Header only: a token in the body would be far easier to leak into logs.
     const raw = req.headers['x-device-token'];
@@ -754,5 +784,7 @@ module.exports = {
   sendChat,
   getParticipants,
   getListenStats,
+  getMarket,
+  tradeMarket,
   deviceCommand,
 };

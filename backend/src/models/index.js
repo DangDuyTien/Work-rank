@@ -79,6 +79,8 @@ const PrivateMediaChatRead = require('./PrivateMediaChatRead');
 const PrivateMediaPlaylistProgress = require('./PrivateMediaPlaylistProgress');
 const PrivateMediaListenDay = require('./PrivateMediaListenDay');
 const PrivateMediaListenStat = require('./PrivateMediaListenStat');
+const PrivateMediaWallet = require('./PrivateMediaWallet');
+const PrivateMediaHolding = require('./PrivateMediaHolding');
 
 Team.hasMany(User, { foreignKey: 'teamId' });
 User.belongsTo(Team, { foreignKey: 'teamId' });
@@ -271,6 +273,8 @@ PrivateMediaPlaylistProgress.belongsTo(PrivateMediaPlaylist, { as: 'playlist', f
 PrivateMediaPlaylistProgress.belongsTo(User, { as: 'user', foreignKey: 'userId', constraints: false });
 PrivateMediaListenDay.belongsTo(User, { as: 'user', foreignKey: 'userId', constraints: false });
 PrivateMediaListenStat.belongsTo(User, { as: 'user', foreignKey: 'userId', constraints: false });
+PrivateMediaWallet.belongsTo(User, { as: 'user', foreignKey: 'userId', constraints: false });
+PrivateMediaHolding.belongsTo(User, { as: 'user', foreignKey: 'userId', constraints: false });
 
 module.exports = {
   ArcadeRoom,
@@ -359,6 +363,8 @@ module.exports = {
   PrivateMediaPlaylistProgress,
   PrivateMediaListenDay,
   PrivateMediaListenStat,
+  PrivateMediaWallet,
+  PrivateMediaHolding,
 };
 
 

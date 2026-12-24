@@ -85,6 +85,7 @@ async function start() {
   try {
     await require('./services/privateMedia/session.service').ensureAutoplayColumn(sequelize);
     await require('./services/privateMedia/listenStats.service').ensureListenStatsSchema(sequelize);
+    await require('./services/privateMedia/market.service').ensureMarketSchema(sequelize);
     require('./sockets/privateMedia').registerPrivateMediaNamespace(io);
     const accessService = require('./services/privateMedia/access.service');
     const ownerUserId = await accessService.resolveOwnerUserId({ force: true });

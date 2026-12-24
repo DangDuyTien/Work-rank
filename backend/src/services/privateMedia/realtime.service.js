@@ -88,6 +88,13 @@ function broadcastListenStatsUpdated() {
   return 1;
 }
 
+/** Lightweight nudge telling open clients to refresh Chợ Công Sở leaderboard. */
+function broadcastMarketUpdated() {
+  if (!namespace) return 0;
+  namespace.to(CHAT_ROOM).emit('private-media:market-updated', { at: Date.now() });
+  return 1;
+}
+
 /** Deliver an event to every live socket of one account (never to other users). */
 function broadcastToUser(userId, event, payload) {
   if (!namespace || !event) return 0;
@@ -262,6 +269,7 @@ module.exports = {
   broadcastChat,
   broadcastChatDay,
   broadcastListenStatsUpdated,
+  broadcastMarketUpdated,
   broadcastToUser,
   broadcastPlayerPresence,
   registerPlayer,
