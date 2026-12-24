@@ -35,6 +35,19 @@ const YT_PLAYING = 1;
 // userId -> { lastAt, pendingMs, day, lastBroadcastAt }
 const buffers = new Map();
 
+/** True if this account sent a live PLAYING heartbeat within MAX_PULSE_GAP_MS. */
+function isUserListeningNow(userId, now = Date.now()) {
+  const buf = buffers.get(Number(userId));
+  if (!buf || buf.lastAt == null) return false;
+  return (now - buf.lastAt) <= MAX_PULSE_GAP_MS;
+}
+
+/** Whole unflushed listening seconds currently buffered in memory for a user. */
+function pendingSecondsFor(userId) {
+  const buf = buffers.get(Number(userId));
+  if (!buf || buf.pendingMs < 1000) return 0;
+  return Math.floor(buf.pendingMs / 1000);
+}
 function previousDayKey(day) {
   const prevInstant = new Date(chatTime.dayStartsAt(day).getTime() - 1000);
   return chatTime.dayKey(prevInstant);
@@ -262,7 +275,9 @@ async function getLeaderboard({ userId, scope = 'all', limit = 20, now = new Dat
     await flushUser(uid, now instanceof Date ? now.getTime() : Date.now()).catch(() => {});
   }
 
-  const [allStats, todayDays, myRecentRows] = await Promise.all([
+  const nowMs = now instanceof Date ? now.getTime() : Date.now();
+  const { PrivateMediaWallet: Wallet } = require('../../models');
+  const [allStats, todayDays, myRecentRows, wallets] = await Promise.all([
     ListenStat.findAll({
       where: { totalSeconds: { [Op.gt]: 0 } },
     }),
@@ -274,7 +289,9 @@ async function getLeaderboard({ userId, scope = 'all', limit = 20, now = new Dat
         where: { userId: uid, day: { [Op.in]: recentDayKeys } },
       })
       : Promise.resolve([]),
+    Wallet.findAll().catch(() => []),
   ]);
+  const walletMap = new Map((wallets || []).map((w) => [Number(w.userId), Number(w.balance) || 0]));
 
   const myRecentMap = new Map(myRecentRows.map((row) => [row.day, Number(row.seconds) || 0]));
   const recentDays = recentDayKeys.map((day) => {
@@ -303,8 +320,9 @@ async function getLeaderboard({ userId, scope = 'all', limit = 20, now = new Dat
   const entries = userIds.map((id) => {
     const stat = statMap.get(id);
     const u = userMap.get(id);
-    const todaySeconds = todayMap.get(id) || 0;
-    const totalSeconds = Number(stat?.totalSeconds) || todaySeconds;
+    const pendingSec = pendingSecondsFor(id);
+    const todaySeconds = (todayMap.get(id) || 0) + pendingSec;
+    const totalSeconds = (Number(stat?.totalSeconds) || (todayMap.get(id) || 0)) + pendingSec;
     const currentStreak = effectiveStreak(stat, today);
     const longestStreak = Number(stat?.longestStreak) || currentStreak;
     return {
@@ -317,6 +335,8 @@ async function getLeaderboard({ userId, scope = 'all', limit = 20, now = new Dat
       longestStreak,
       lastListenDay: stat?.lastListenDay || null,
       activeToday: todaySeconds >= STREAK_MIN_SECONDS,
+      isListening: isUserListeningNow(id, nowMs),
+      balance: walletMap.get(id) || 0,
     };
   });
 
@@ -396,6 +416,8 @@ module.exports = {
   FLUSH_SECONDS_THRESHOLD,
   effectiveStreak,
   nextStreakState,
+  isUserListeningNow,
+  pendingSecondsFor,
   recordHeartbeat,
   flushUser,
   onUserDisconnect,

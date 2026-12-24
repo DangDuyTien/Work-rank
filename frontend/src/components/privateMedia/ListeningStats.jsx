@@ -44,9 +44,11 @@ function streakTierClass(days) {
  */
 export default function ListeningStats() {
   const { user } = useAuth();
-  const { socket, socketConnected, entitled } = usePrivateMedia();
+  const { socket, session, socketConnected, entitled } = usePrivateMedia();
   const [scope, setScope] = useState('all');
   const [data, setData] = useState(null);
+  const [fetchedAt, setFetchedAt] = useState(() => Date.now());
+  const [tickNow, setTickNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const hasDataRef = useRef(false);
 
@@ -57,6 +59,7 @@ export default function ListeningStats() {
       const result = await privateMediaApi.getListenStats({ scope: targetScope, limit: 10 });
       hasDataRef.current = true;
       setData(result);
+      setFetchedAt(Date.now());
     } catch {
       // Keep the last valid snapshot rather than flashing an error card.
     } finally {
@@ -83,9 +86,22 @@ export default function ListeningStats() {
     if (!entitled) return undefined;
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') load(scope, { silent: true });
-    }, 30_000);
+    }, 20_000);
     return () => clearInterval(timer);
   }, [entitled, scope, load]);
+
+  const anyLive = (session?.status === 'PLAYING' && Boolean(session?.video))
+    || (data?.leaderboard || []).some((entry) => entry.isListening);
+  useEffect(() => {
+    if (!anyLive) return undefined;
+    setTickNow(Date.now());
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') setTickNow(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [anyLive]);
+
+  const elapsedSec = Math.max(0, Math.min(59, Math.floor((tickNow - fetchedAt) / 1000)));
 
   const me = data?.me || {
     todaySeconds: 0,
@@ -208,7 +224,9 @@ export default function ListeningStats() {
           <FlipList className="pm-stats__list" resetKey={scope} role="list" aria-label="Bảng xếp hạng người nghe">
             {leaderboard.map((entry) => {
               const mine = Number(entry.userId) === Number(user?.id);
-              const value = metricOf(entry);
+              const live = Boolean(entry.isListening) || (mine && session?.status === 'PLAYING' && Boolean(session?.video));
+              const rawValue = metricOf(entry);
+              const value = !isStreakScope && live ? rawValue + elapsedSec : rawValue;
               const ratio = Math.min(1, Math.max(0.05, value / maxMetric));
               return (
                 <div
@@ -217,14 +235,17 @@ export default function ListeningStats() {
                   className={`pm-stats__row${mine ? ' is-mine' : ''}${entry.rank === 1 ? ' is-top' : ''}`}
                 >
                   <span className="pm-stats__rank">{entry.rank}</span>
-                  <DefaultAvatar
-                    src={entry.avatarUrl}
-                    name={entry.name}
-                    userId={entry.userId}
-                    size={26}
-                    shape="circle"
-                    alt={entry.name}
-                  />
+                  <span className="pm-leader-avatar">
+                    <DefaultAvatar
+                      src={entry.avatarUrl}
+                      name={entry.name}
+                      userId={entry.userId}
+                      size={26}
+                      shape="circle"
+                      alt={entry.name}
+                    />
+                    {live && <i className="pm-live-dot is-ring" title="Đang nghe trực tiếp" />}
+                  </span>
                   <div className="pm-stats__who">
                     <div className="pm-stats__line">
                       <span className="pm-stats__name" title={entry.name}>
@@ -249,9 +270,14 @@ export default function ListeningStats() {
                       <i style={{ transform: `scaleX(${ratio})` }} />
                     </span>
                   </div>
-                  <strong className="pm-stats__time">
-                    {isStreakScope ? `${entry.currentStreak} ngày` : formatListenDuration(value)}
-                  </strong>
+                  <div className="pm-stats__right">
+                    <strong className="pm-stats__time">
+                      {isStreakScope ? `${entry.currentStreak} ngày` : formatListenDuration(value)}
+                    </strong>
+                    {entry.balance > 0 && (
+                      <small className="pm-stats__money">{Math.round(entry.balance).toLocaleString('vi-VN')}đ</small>
+                    )}
+                  </div>
                 </div>
               );
             })}

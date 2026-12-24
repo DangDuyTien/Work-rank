@@ -28,8 +28,8 @@ const realtime = require('./realtime.service');
 const BASE_RATE_PER_MIN = 200;
 const REWARD_UNIT_SECONDS = 60;
 const SHARED_ROOM_BONUS = 1.25;
-const BUCKET_MS = 15 * 60 * 1000; // 15-minute market ticks
-const HISTORY_LEN = 12; // 3 hours of sparkline points
+const BUCKET_MS = 2 * 60 * 1000; // 2-minute live market ticks
+const HISTORY_LEN = 12; // 24 minutes of live sparkline points
 const MAX_TRADE_QTY = 10_000;
 
 const MARKET_ITEMS = Object.freeze([
@@ -307,6 +307,7 @@ async function creditListeningReward({ userId, seconds, currentStreak = 0, room 
       balance: result.balance,
       ratePerMinute: result.ratePerMinute,
     });
+    realtime.broadcastMarketUpdated?.();
   }
   return result;
 }
@@ -412,14 +413,17 @@ async function getMarketState({ userId, room = 'private', now = Date.now(), limi
   const priceByKey = new Map(market.items.map((item) => [item.key, item.price]));
   const today = chatTime.dayKey(new Date(market.serverNow));
 
-  const [wallets, holdings, listenStatsRows] = await Promise.all([
+  const { PrivateMediaListenDay: ListenDay } = require('../../models');
+  const [wallets, holdings, listenStatsRows, todayListenRows] = await Promise.all([
     Wallet.findAll(),
     Holding.findAll({ where: { quantity: { [Op.gt]: 0 } } }),
     ListenStat.findAll(),
+    ListenDay.findAll({ where: { day: today, seconds: { [Op.gt]: 0 } } }),
   ]);
 
   const walletMap = new Map(wallets.map((w) => [Number(w.userId), w]));
   const statMap = new Map(listenStatsRows.map((s) => [Number(s.userId), s]));
+  const todayMap = new Map(todayListenRows.map((d) => [Number(d.userId), Number(d.seconds) || 0]));
   const holdingsByUser = new Map();
   for (const row of holdings) {
     const id = Number(row.userId);
@@ -427,7 +431,7 @@ async function getMarketState({ userId, room = 'private', now = Date.now(), limi
     holdingsByUser.get(id).push(row);
   }
 
-  const userIds = [...new Set([...walletMap.keys(), ...holdingsByUser.keys()])];
+  const userIds = [...new Set([...walletMap.keys(), ...holdingsByUser.keys(), ...statMap.keys(), ...todayMap.keys()])];
   const users = userIds.length
     ? await User.findAll({ where: { id: { [Op.in]: userIds } }, attributes: ['id', 'name', 'avatarUrl'] })
     : [];
@@ -464,6 +468,10 @@ async function getMarketState({ userId, room = 'private', now = Date.now(), limi
     const list = buildUserHoldings(id);
     const holdingsValue = list.reduce((sum, item) => sum + item.marketValue, 0);
     const netWorth = balance + holdingsValue;
+    const pendingSec = listenStatsSvc.pendingSecondsFor(id);
+    const todaySeconds = (todayMap.get(id) || 0) + pendingSec;
+    const totalSeconds = (Number(stat?.totalSeconds) || 0) + pendingSec;
+    const isListening = listenStatsSvc.isUserListeningNow(id, market.serverNow);
     return {
       userId: id,
       name: u?.name || `Thành viên #${id}`,
@@ -471,11 +479,19 @@ async function getMarketState({ userId, room = 'private', now = Date.now(), limi
       balance,
       holdingsValue,
       netWorth,
+      todaySeconds,
+      totalSeconds,
+      isListening,
       currentStreak: listenStatsSvc.effectiveStreak(stat, today),
     };
-  }).filter((entry) => entry.netWorth > 0);
+  }).filter((entry) => entry.netWorth > 0 || entry.totalSeconds > 0);
 
-  entries.sort((a, b) => (b.netWorth - a.netWorth) || (b.balance - a.balance) || (a.userId - b.userId));
+  entries.sort((a, b) => (
+    (b.netWorth - a.netWorth)
+    || (b.totalSeconds - a.totalSeconds)
+    || (b.balance - a.balance)
+    || (a.userId - b.userId)
+  ));
   const ranked = entries.map((entry, index) => ({ rank: index + 1, ...entry }));
 
   const myWalletRow = walletMap.get(uid);
@@ -484,7 +500,20 @@ async function getMarketState({ userId, room = 'private', now = Date.now(), limi
   const myHoldings = buildUserHoldings(uid);
   const myHoldingsValue = myHoldings.reduce((sum, item) => sum + item.marketValue, 0);
   const myBalance = Number(myWalletRow?.balance) || 0;
-  const myRank = ranked.find((entry) => entry.userId === uid)?.rank ?? null;
+  const myNetWorth = myBalance + myHoldingsValue;
+  const myIndex = ranked.findIndex((entry) => entry.userId === uid);
+  const myRank = myIndex >= 0 ? myIndex + 1 : null;
+  const ahead = myIndex > 0 ? ranked[myIndex - 1] : (myIndex < 0 && ranked.length > 0 ? ranked[ranked.length - 1] : null);
+  const rivalAbove = ahead ? {
+    rank: ahead.rank,
+    userId: ahead.userId,
+    name: ahead.name,
+    netWorth: ahead.netWorth,
+    gap: Math.max(0, ahead.netWorth - myNetWorth),
+  } : null;
+
+  const myPendingSec = listenStatsSvc.pendingSecondsFor(uid);
+  const myRemainder = ((Number(myWalletRow?.remainderSeconds) || 0) + myPendingSec) % REWARD_UNIT_SECONDS;
 
   return {
     market,
@@ -492,15 +521,20 @@ async function getMarketState({ userId, room = 'private', now = Date.now(), limi
       balance: myBalance,
       totalEarned: Number(myWalletRow?.totalEarned) || 0,
       holdingsValue: myHoldingsValue,
-      netWorth: myBalance + myHoldingsValue,
-      remainderSeconds: Number(myWalletRow?.remainderSeconds) || 0,
-      secondsToNextReward: REWARD_UNIT_SECONDS - (Number(myWalletRow?.remainderSeconds) || 0),
+      netWorth: myNetWorth,
+      remainderSeconds: myRemainder,
+      secondsToNextReward: REWARD_UNIT_SECONDS - myRemainder,
+      todaySeconds: (todayMap.get(uid) || 0) + myPendingSec,
+      totalSeconds: (Number(myStatRow?.totalSeconds) || 0) + myPendingSec,
+      isListening: listenStatsSvc.isUserListeningNow(uid, market.serverNow),
       baseRatePerMin: BASE_RATE_PER_MIN,
       streakMultiplier: streakMultiplier(myStreak),
       sharedBonusPct: Math.round((SHARED_ROOM_BONUS - 1) * 100),
       ratePerMinute: ratePerMinute({ currentStreak: myStreak, room }),
       currentStreak: myStreak,
       rank: myRank,
+      rivalAbove,
+      activeListenersCount: entries.filter((entry) => entry.isListening).length,
     },
     holdings: myHoldings,
     leaderboard: ranked.slice(0, max),

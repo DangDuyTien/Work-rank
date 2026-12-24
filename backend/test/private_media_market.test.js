@@ -46,10 +46,10 @@ beforeEach(async () => {
   await ListenStat.destroy({ where: {} });
 });
 
-test('getMarketSnapshot is deterministic within a 15-minute bucket and stays within price bounds', () => {
-  const t = new Date('2026-12-24T07:35:00Z').getTime();
+test('getMarketSnapshot is deterministic within a 2-minute bucket and stays within price bounds', () => {
+  const t = new Date('2026-12-24T07:34:10Z').getTime();
   const s1 = market.getMarketSnapshot(t);
-  const s2 = market.getMarketSnapshot(t + 60_000);
+  const s2 = market.getMarketSnapshot(t + 30_000);
   assert.equal(s1.bucket, s2.bucket);
   assert.deepEqual(s1.items, s2.items);
   assert.equal(s1.items.length, 5);
@@ -135,4 +135,15 @@ test('buy and sell enforce balance/holdings, compute weighted avgCost and netWor
   assert.equal(sell.body.trade.holdingQuantity, 1);
   assert.equal(sell.body.state.leaderboard[0].userId, alice.id);
   assert.equal(sell.body.state.leaderboard[1].userId, bob.id);
+
+  // Bob sees Alice as rivalAbove with exact wealth gap + listening metadata.
+  const bobView = await request(app)
+    .get('/api/private-media/market')
+    .set('Authorization', `Bearer ${token(bob)}`);
+  assert.equal(bobView.status, 200);
+  assert.equal(bobView.body.wallet.rank, 2);
+  assert.equal(bobView.body.wallet.rivalAbove.userId, alice.id);
+  assert.equal(bobView.body.wallet.rivalAbove.gap, 1600);
+  assert.equal(typeof bobView.body.leaderboard[0].totalSeconds, 'number');
+  assert.equal(typeof bobView.body.leaderboard[0].isListening, 'boolean');
 });
