@@ -181,6 +181,7 @@ async function sendChat(page, text) {
 }
 
 async function openQaPlaylist(page) {
+  await page.getByRole('group', { name: 'Thư viện media' }).getByRole('button', { name: 'Danh sách phát' }).click();
   const panel = page.locator('section[aria-label="Danh sách phát"]');
   await panel.getByRole('tab', { name: 'Của tôi' }).click();
   await panel.getByRole('button', { name: /QA Playlist/ }).click();
@@ -511,6 +512,9 @@ test('solo: the result rows offer play, queue and save-to-playlist', async ({ br
   const itemsBefore = await panel.locator('.pm-playlist-items li').count();
   await panel.getByRole('button', { name: 'Đóng' }).click();
 
+  const libraryTabs = page.getByRole('group', { name: 'Thư viện media' });
+  await libraryTabs.getByRole('button', { name: 'Tìm kiếm' }).click();
+
   const recent = page.locator('.pm-recent');
   await expect(recent).toBeVisible({ timeout: 15_000 });
   const row = recent.locator('li.pm-result').first();
@@ -526,9 +530,11 @@ test('solo: the result rows offer play, queue and save-to-playlist', async ({ br
   const queuedBefore = await queueCount();
   await row.getByRole('button', { name: /vào hàng chờ/ }).click();
   await expect.poll(queueCount, { timeout: 10_000 }).toBe(queuedBefore + 1);
+  await libraryTabs.getByRole('button', { name: /^Hàng chờ/ }).click();
   await expect(page.getByText('Hết bài sẽ tự phát bài kế tiếp trong hàng chờ', { exact: false })).toBeVisible();
 
   // Save it to a playlist: dialog → choose → toast → survives a reload.
+  await libraryTabs.getByRole('button', { name: 'Tìm kiếm' }).click();
   await row.getByRole('button', { name: /vào playlist/ }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Lưu vào playlist')).toBeVisible();
@@ -658,7 +664,8 @@ test('compact listening desk keeps drafts and search never starts or queues medi
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     const views = page.getByRole('group', { name: 'Hiển thị' });
-    await expect(views.getByRole('button', { name: 'Đang nghe' })).toHaveAttribute('aria-pressed', 'true');
+    const libraryTabs = page.getByRole('group', { name: 'Thư viện media' });
+    await expect(views.getByRole('button', { name: /^Thư viện/ })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('.pm-now')).toBeVisible();
     await expect(page.locator('.pm-queue-card')).toBeHidden();
 
@@ -679,18 +686,20 @@ test('compact listening desk keeps drafts and search never starts or queues medi
     await expect(result).toBeVisible();
     expect(actions.filter((entry) => ['LOAD_VIDEO', 'QUEUE_ADD'].includes(entry.action))).toEqual([]);
 
-    await views.getByRole('button', { name: /^Chat/ }).click();
+    await views.getByRole('button', { name: /^Cộng đồng/ }).click();
     const draft = page.getByLabel('Nội dung tin nhắn');
     await expect(draft).toBeVisible();
     await expect(page.locator('#pm-chat-audience')).toBeVisible();
     await draft.fill('Bản nháp, không gửi.');
-    await views.getByRole('button', { name: /^Hàng chờ/ }).click();
+    await views.getByRole('button', { name: /^Thư viện/ }).click();
+    await libraryTabs.getByRole('button', { name: /^Hàng chờ/ }).click();
     await expect(page.locator('.pm-queue-card')).toBeVisible();
     await expect(draft).toBeHidden();
     await expect(page.locator('.pm-now')).toBeVisible();
-    await views.getByRole('button', { name: /^Chat/ }).click();
+    await views.getByRole('button', { name: /^Cộng đồng/ }).click();
     await expect(draft).toHaveValue('Bản nháp, không gửi.');
-    await views.getByRole('button', { name: 'Đang nghe' }).click();
+    await views.getByRole('button', { name: /^Thư viện/ }).click();
+    await libraryTabs.getByRole('button', { name: 'Tìm kiếm' }).click();
     await expect(result).toBeVisible();
     await expect(search).toHaveValue('https://youtu.be/wrkqa012345');
     expect(actions.filter((entry) => ['LOAD_VIDEO', 'QUEUE_ADD'].includes(entry.action))).toHaveLength(0);

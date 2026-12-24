@@ -12,7 +12,7 @@ import { useAuth } from '../../context/AuthContext';
  * not make them leave. Online is implied by having a live socket, so every chip
  * here is online by definition; the green dot is the visual confirmation.
  */
-export default function ListeningRoom() {
+export default function ListeningRoom({ embedded = false }) {
   const { user } = useAuth();
   const { room, roomMode, socketConnected } = usePrivateMedia();
   const participants = room?.participants || [];
@@ -20,15 +20,17 @@ export default function ListeningRoom() {
   const shared = roomMode === 'shared';
 
   return (
-    <section className="pm-room" aria-label="Phòng nghe chung">
+    <section className={`pm-room${embedded ? ' is-embedded' : ''}`} aria-label="Phòng nghe chung">
       <header className="pm-room__head">
-        <h2>
-          <Users size={15} aria-hidden="true" />
-          Phòng nghe
-        </h2>
+        {!embedded && (
+          <h2>
+            <Users size={15} aria-hidden="true" />
+            Phòng nghe
+          </h2>
+        )}
         <span className={`pm-room__live${socketConnected ? ' is-live' : ''}`}>
           <i aria-hidden="true" />
-          {!socketConnected ? 'Đang kết nối lại…' : count > 0 ? `${count} người trong phòng` : 'Phòng đang trống'}
+          {!socketConnected ? 'Đang kết nối lại…' : count > 0 ? `${count} người đang nghe chung` : 'Phòng nghe chung đang trống'}
         </span>
       </header>
 

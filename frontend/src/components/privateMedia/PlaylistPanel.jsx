@@ -26,7 +26,7 @@ const TABS = [
 ];
 const PAGE_SIZE = 80;
 
-export default function PlaylistPanel({ canPlay, canQueue }) {
+export default function PlaylistPanel({ canPlay, canQueue, embedded = false }) {
   const { playlists, session, permissions } = usePrivateMedia();
   const [tab, setTab] = useState('curated');
   const [query, setQuery] = useState('');
@@ -125,18 +125,48 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
     : null;
 
   return (
-    <section className="pm-playlists" aria-label="Danh sách phát">
-      <div className="pm-playlists__head">
-        <h2><ListMusic size={16} aria-hidden="true" /> Danh sách phát</h2>
-        <div className="pm-playlists__tools">
-          <button type="button" className="pm-link" onClick={() => { setCreating((value) => !value); setImporting(false); }}>
-            <Plus size={14} aria-hidden="true" /> Tạo playlist
-          </button>
-          <button type="button" className="pm-link" onClick={() => { setImporting((value) => !value); setCreating(false); }}>
-            <Download size={14} aria-hidden="true" /> Nhập từ YouTube
-          </button>
+    <section className={`pm-playlists${embedded ? ' is-embedded' : ''}`} aria-label="Danh sách phát">
+      {embedded ? (
+        <div className="pm-playlists__bar">
+          <div className="pm-tabs" role="tablist" aria-label="Nguồn danh sách phát">
+            {TABS.map((entry) => (
+              <button
+                key={entry.key}
+                type="button"
+                role="tab"
+                aria-selected={tab === entry.key}
+                className={`pm-tab${tab === entry.key ? ' is-active' : ''}`}
+                onClick={() => { setTab(entry.key); setQuery(''); }}
+              >
+                {entry.label}
+              </button>
+            ))}
+            <button type="button" className="pm-tab pm-tab--ghost" onClick={playlists.refresh} aria-label="Làm mới danh sách phát">
+              <RefreshCw size={13} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="pm-playlists__tools">
+            <button type="button" className="pm-link" onClick={() => { setCreating((value) => !value); setImporting(false); }}>
+              <Plus size={14} aria-hidden="true" /> Tạo playlist
+            </button>
+            <button type="button" className="pm-link" onClick={() => { setImporting((value) => !value); setCreating(false); }}>
+              <Download size={14} aria-hidden="true" /> Nhập YouTube
+            </button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="pm-playlists__head">
+          <h2><ListMusic size={16} aria-hidden="true" /> Danh sách phát</h2>
+          <div className="pm-playlists__tools">
+            <button type="button" className="pm-link" onClick={() => { setCreating((value) => !value); setImporting(false); }}>
+              <Plus size={14} aria-hidden="true" /> Tạo playlist
+            </button>
+            <button type="button" className="pm-link" onClick={() => { setImporting((value) => !value); setCreating(false); }}>
+              <Download size={14} aria-hidden="true" /> Nhập từ YouTube
+            </button>
+          </div>
+        </div>
+      )}
 
       {creating && (
         <form
@@ -184,23 +214,25 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
         </form>
       )}
 
-      <div className="pm-tabs" role="tablist" aria-label="Nguồn danh sách phát">
-        {TABS.map((entry) => (
-          <button
-            key={entry.key}
-            type="button"
-            role="tab"
-            aria-selected={tab === entry.key}
-            className={`pm-tab${tab === entry.key ? ' is-active' : ''}`}
-            onClick={() => { setTab(entry.key); setQuery(''); }}
-          >
-            {entry.label}
+      {!embedded && (
+        <div className="pm-tabs" role="tablist" aria-label="Nguồn danh sách phát">
+          {TABS.map((entry) => (
+            <button
+              key={entry.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === entry.key}
+              className={`pm-tab${tab === entry.key ? ' is-active' : ''}`}
+              onClick={() => { setTab(entry.key); setQuery(''); }}
+            >
+              {entry.label}
+            </button>
+          ))}
+          <button type="button" className="pm-tab pm-tab--ghost" onClick={playlists.refresh} aria-label="Làm mới danh sách phát">
+            <RefreshCw size={13} aria-hidden="true" />
           </button>
-        ))}
-        <button type="button" className="pm-tab pm-tab--ghost" onClick={playlists.refresh} aria-label="Làm mới danh sách phát">
-          <RefreshCw size={13} aria-hidden="true" />
-        </button>
-      </div>
+        </div>
+      )}
 
       {note && <p className="pm-playlists__note">{note}</p>}
 

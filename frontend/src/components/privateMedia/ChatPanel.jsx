@@ -23,7 +23,7 @@ import {
  *   - the unread counter only grows while the panel is collapsed/off-screen
  *   - leaving the page marks the panel closed, so the badge keeps counting
  */
-export default function ChatPanel({ userId, visible = true }) {
+export default function ChatPanel({ userId, visible = true, embedded = false }) {
   const { chat, notifications, socketConnected } = usePrivateMedia();
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -103,52 +103,82 @@ export default function ChatPanel({ userId, visible = true }) {
   const heading = dayHeading(day, day);
 
   return (
-    <section className={`pm-chat${open ? '' : ' is-collapsed'}`} aria-label="Chat chung">
-      <header className="pm-chat__head">
-        <h2>
-          <MessageSquare size={15} aria-hidden="true" />
-          Chat chung
-          {chat.unread > 0 && <em className="pm-chat__badge">{chat.unread > 9 ? '9+' : chat.unread}</em>}
-        </h2>
-        <div className="pm-chat__head-tools">
-          <span
-            className={`pm-chat__live${socketConnected ? ' is-live' : ''}`}
-            title={socketConnected ? 'Đang nhận tin nhắn trực tiếp' : 'Đang kết nối lại…'}
-          >
-            <i aria-hidden="true" />
-            {socketConnected ? 'Trực tiếp' : 'Ngoại tuyến'}
+    <section className={`pm-chat${embedded ? ' is-embedded' : ''}${open ? '' : ' is-collapsed'}`} aria-label="Chat chung">
+      {embedded ? (
+        <div className="pm-chat__subhead pm-chat__subhead--embedded">
+          <span className="pm-chat__day">
+            <CalendarDays size={12} aria-hidden="true" />
+            {heading || 'Hôm nay'} · 00:00 hằng ngày
           </span>
-          <button
-            type="button"
-            className={`pm-chat__toggle pm-chat__toggle--settings${prefs.notify ? '' : ' is-off'}`}
-            onClick={() => setSettingsOpen((value) => !value)}
-            aria-expanded={settingsOpen}
-            aria-label="Cài đặt thông báo tin nhắn"
-            title="Cài đặt thông báo"
-          >
-            {prefs.notify ? <Bell size={15} aria-hidden="true" /> : <BellOff size={15} aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
-            className="pm-chat__toggle"
-            onClick={() => setOpenState(!open)}
-            aria-expanded={open}
-            aria-label={open ? 'Thu gọn chat' : 'Mở chat'}
-          >
-            <ChevronDown size={16} aria-hidden="true" />
-          </button>
+          <div className="pm-chat__head-tools">
+            <span
+              className={`pm-chat__live${socketConnected ? ' is-live' : ''}`}
+              title={socketConnected ? 'Đang nhận tin nhắn trực tiếp' : 'Đang kết nối lại…'}
+            >
+              <i aria-hidden="true" />
+              {socketConnected ? 'Trực tiếp' : 'Ngoại tuyến'}
+            </span>
+            <button
+              type="button"
+              className={`pm-chat__toggle pm-chat__toggle--settings${prefs.notify ? '' : ' is-off'}`}
+              onClick={() => setSettingsOpen((value) => !value)}
+              aria-expanded={settingsOpen}
+              aria-label="Cài đặt thông báo tin nhắn"
+              title="Cài đặt thông báo"
+            >
+              {prefs.notify ? <Bell size={14} aria-hidden="true" /> : <BellOff size={14} aria-hidden="true" />}
+            </button>
+          </div>
         </div>
-      </header>
+      ) : (
+        <>
+          <header className="pm-chat__head">
+            <h2>
+              <MessageSquare size={15} aria-hidden="true" />
+              Chat chung
+              {chat.unread > 0 && <em className="pm-chat__badge">{chat.unread > 9 ? '9+' : chat.unread}</em>}
+            </h2>
+            <div className="pm-chat__head-tools">
+              <span
+                className={`pm-chat__live${socketConnected ? ' is-live' : ''}`}
+                title={socketConnected ? 'Đang nhận tin nhắn trực tiếp' : 'Đang kết nối lại…'}
+              >
+                <i aria-hidden="true" />
+                {socketConnected ? 'Trực tiếp' : 'Ngoại tuyến'}
+              </span>
+              <button
+                type="button"
+                className={`pm-chat__toggle pm-chat__toggle--settings${prefs.notify ? '' : ' is-off'}`}
+                onClick={() => setSettingsOpen((value) => !value)}
+                aria-expanded={settingsOpen}
+                aria-label="Cài đặt thông báo tin nhắn"
+                title="Cài đặt thông báo"
+              >
+                {prefs.notify ? <Bell size={15} aria-hidden="true" /> : <BellOff size={15} aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className="pm-chat__toggle"
+                onClick={() => setOpenState(!open)}
+                aria-expanded={open}
+                aria-label={open ? 'Thu gọn chat' : 'Mở chat'}
+              >
+                <ChevronDown size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </header>
 
-      <div className="pm-chat__subhead">
-        <span className="pm-chat__day">
-          <CalendarDays size={12} aria-hidden="true" />
-          {heading || 'Hôm nay'}
-        </span>
-        <span className="pm-chat__reset" title="Lịch sử chat được làm mới theo ngày, giờ Việt Nam">
-          00:00 hằng ngày
-        </span>
-      </div>
+          <div className="pm-chat__subhead">
+            <span className="pm-chat__day">
+              <CalendarDays size={12} aria-hidden="true" />
+              {heading || 'Hôm nay'}
+            </span>
+            <span className="pm-chat__reset" title="Lịch sử chat được làm mới theo ngày, giờ Việt Nam">
+              00:00 hằng ngày
+            </span>
+          </div>
+        </>
+      )}
 
       {settingsOpen && (
         <div className="pm-chat__settings">

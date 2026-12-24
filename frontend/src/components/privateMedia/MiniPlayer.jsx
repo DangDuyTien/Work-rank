@@ -224,6 +224,7 @@ export function MediaControls({
   showVolume = true,
   showSeek = false,
   showTrackNav = false,
+  showStop = true,
   hasPrevious = false,
   hasNext = false,
   nextTitle = null,
@@ -271,6 +272,18 @@ export function MediaControls({
           <Volume1 size={13} aria-hidden="true" />
         </button>
       )}
+      {showSeek && (
+        <button
+          type="button"
+          className="pm-mini__btn is-narrow is-sub"
+          onClick={() => seekBy(-10)}
+          disabled={disabled}
+          aria-label="Tua lại 10 giây"
+          title="Tua lại 10 giây"
+        >
+          <RotateCcw size={13} aria-hidden="true" />
+        </button>
+      )}
       {showTrackNav && (
         <button
           type="button"
@@ -280,19 +293,7 @@ export function MediaControls({
           aria-label="Bài trước"
           title={hasPrevious ? 'Bài trước' : 'Chưa có bài trước đó'}
         >
-          {prevBusy ? <Loader2 size={13} className="pm-spin" aria-hidden="true" /> : <SkipBack size={14} aria-hidden="true" />}
-        </button>
-      )}
-      {showSeek && (
-        <button
-          type="button"
-          className="pm-mini__btn is-narrow"
-          onClick={() => seekBy(-10)}
-          disabled={disabled}
-          aria-label="Tua lại 10 giây"
-          title="Tua lại 10 giây"
-        >
-          <RotateCcw size={13} aria-hidden="true" />
+          {prevBusy ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : <SkipBack size={15} aria-hidden="true" />}
         </button>
       )}
       <button
@@ -303,20 +304,8 @@ export function MediaControls({
         aria-label={playing ? 'Tạm dừng' : 'Phát'}
         title={playing ? 'Tạm dừng' : 'Phát'}
       >
-        {playing ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
+        {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
       </button>
-      {showSeek && (
-        <button
-          type="button"
-          className="pm-mini__btn is-narrow"
-          onClick={() => seekBy(10)}
-          disabled={disabled}
-          aria-label="Tua tới 10 giây"
-          title="Tua tới 10 giây"
-        >
-          <RotateCw size={13} aria-hidden="true" />
-        </button>
-      )}
       {showTrackNav && (
         <button
           type="button"
@@ -326,20 +315,34 @@ export function MediaControls({
           aria-label={nextTooltip}
           title={nextTooltip}
         >
-          {nextBusy ? <Loader2 size={13} className="pm-spin" aria-hidden="true" /> : <SkipForward size={14} aria-hidden="true" />}
+          {nextBusy ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : <SkipForward size={15} aria-hidden="true" />}
         </button>
       )}
-      {showTrackNav && <span className="pm-inline__divider" aria-hidden="true" />}
-      <button
-        type="button"
-        className="pm-mini__btn"
-        onClick={() => onCommand('STOP')}
-        disabled={disabled}
-        aria-label="Dừng"
-        title="Dừng"
-      >
-        <Square size={11} aria-hidden="true" />
-      </button>
+      {showSeek && (
+        <button
+          type="button"
+          className="pm-mini__btn is-narrow is-sub"
+          onClick={() => seekBy(10)}
+          disabled={disabled}
+          aria-label="Tua tới 10 giây"
+          title="Tua tới 10 giây"
+        >
+          <RotateCw size={13} aria-hidden="true" />
+        </button>
+      )}
+      {showStop && showTrackNav && <span className="pm-inline__divider" aria-hidden="true" />}
+      {showStop && (
+        <button
+          type="button"
+          className="pm-mini__btn"
+          onClick={() => onCommand('STOP')}
+          disabled={disabled}
+          aria-label="Dừng"
+          title="Dừng"
+        >
+          <Square size={11} aria-hidden="true" />
+        </button>
+      )}
       {showVolume && (
         <button
           type="button"

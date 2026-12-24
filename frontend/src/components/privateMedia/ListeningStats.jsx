@@ -1,15 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Flame, Trophy } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Coins, Flame } from 'lucide-react';
 import DefaultAvatar from '../DefaultAvatar';
-import { FlipList, SegmentedControl, Skeleton, TabTransition } from '../ui';
+import { AnimatedNumber, FlipList, SegmentedControl, Skeleton, TabTransition } from '../ui';
 import { usePrivateMedia } from '../../context/PrivateMediaContext';
 import { useAuth } from '../../context/AuthContext';
-import { privateMediaApi } from '../../services/privateMediaApi';
+import usePrivateMediaEconomy, { formatVndCompact } from '../../hooks/usePrivateMediaEconomy';
 
-const SCOPE_OPTIONS = [
-  { key: 'all', label: 'Tất cả' },
-  { key: 'today', label: 'Hôm nay' },
+const METRIC_OPTIONS = [
+  { key: 'duration', label: 'Thời lượng' },
   { key: 'streak', label: 'Chuỗi' },
+  { key: 'wealth', label: 'Tài sản' },
 ];
 
 export function formatListenDuration(totalSeconds) {
@@ -35,199 +35,169 @@ function streakTierClass(days) {
 }
 
 /**
- * CHUỖI NGHE & BẢNG XẾP HẠNG THỜI LƯỢNG
+ * BẢNG XẾP HẠNG GỘP (Thời lượng · Chuỗi · Tài sản)
  *
- * Compact, refined streak card (current streak, record, 7-day calendar strip,
- * daily qualification progress) + 3-scope leaderboard (All / Today / Streak).
- * Follows WorkRank smooth-motion rules: scaleX bar fills, FlipList ranking
- * transitions, TabTransition on scope switch, and explicit socket cleanup.
+ * Used both in the Community card on the Media page and in the Chợ Công Sở
+ * modal (`defaultMetric="wealth"`), backed by one shared economy state.
  */
-export default function ListeningStats() {
+export default function ListeningStats({
+  economy: externalEconomy = null,
+  defaultMetric = 'duration',
+  showStreakStrip = true,
+  visible = true,
+  embedded = false,
+}) {
   const { user } = useAuth();
-  const { socket, session, socketConnected, entitled } = usePrivateMedia();
-  const [scope, setScope] = useState('all');
-  const [data, setData] = useState(null);
-  const [fetchedAt, setFetchedAt] = useState(() => Date.now());
+  const { session } = usePrivateMedia();
+  const fallbackEconomy = usePrivateMediaEconomy({ pollActive: !externalEconomy && visible });
+  const economy = externalEconomy || fallbackEconomy;
+
+  const [metric, setMetric] = useState(defaultMetric);
   const [tickNow, setTickNow] = useState(() => Date.now());
-  const [loading, setLoading] = useState(true);
-  const hasDataRef = useRef(false);
 
-  const load = useCallback(async (targetScope = scope, { silent = false } = {}) => {
-    if (!entitled) return;
-    if (!silent && !hasDataRef.current) setLoading(true);
-    try {
-      const result = await privateMediaApi.getListenStats({ scope: targetScope, limit: 10 });
-      hasDataRef.current = true;
-      setData(result);
-      setFetchedAt(Date.now());
-    } catch {
-      // Keep the last valid snapshot rather than flashing an error card.
-    } finally {
-      setLoading(false);
-    }
-  }, [entitled, scope]);
+  const {
+    loading,
+    fetchedAt,
+    streakMe,
+    streakMinSeconds,
+    mergedPeople,
+  } = economy;
 
+  const isPlayingLocal = session?.status === 'PLAYING' && Boolean(session?.video);
+  const anyLive = visible && (
+    isPlayingLocal || mergedPeople.some((entry) => entry.isListening)
+  );
+
+  // Local 1s tick runs ONLY while this panel is actually visible and someone is playing.
   useEffect(() => {
-    load(scope, { silent: hasDataRef.current });
-  }, [scope, load]);
-
-  // Refresh when the server flushes new listening seconds.
-  useEffect(() => {
-    if (!socket) return undefined;
-    const onUpdated = () => load(scope, { silent: true });
-    socket.on('private-media:listen-stats-updated', onUpdated);
-    return () => {
-      socket.off('private-media:listen-stats-updated', onUpdated);
-    };
-  }, [socket, scope, load]);
-
-  // Periodic background refresh while tab is visible.
-  useEffect(() => {
-    if (!entitled) return undefined;
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') load(scope, { silent: true });
-    }, 20_000);
-    return () => clearInterval(timer);
-  }, [entitled, scope, load]);
-
-  const anyLive = (session?.status === 'PLAYING' && Boolean(session?.video))
-    || (data?.leaderboard || []).some((entry) => entry.isListening);
-  useEffect(() => {
-    if (!anyLive) return undefined;
+    if (!anyLive || metric === 'streak') return undefined;
     setTickNow(Date.now());
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') setTickNow(Date.now());
     }, 1000);
     return () => clearInterval(timer);
-  }, [anyLive]);
+  }, [anyLive, metric]);
 
-  const elapsedSec = Math.max(0, Math.min(59, Math.floor((tickNow - fetchedAt) / 1000)));
+  const elapsedSec = anyLive
+    ? Math.max(0, Math.min(59, Math.floor((tickNow - fetchedAt) / 1000)))
+    : 0;
 
-  const me = data?.me || {
-    todaySeconds: 0,
-    totalSeconds: 0,
-    currentStreak: 0,
-    longestStreak: 0,
-    activeToday: false,
-    recentDays: [],
-    rank: null,
+  const ranked = useMemo(() => {
+    const list = mergedPeople.filter((entry) => {
+      if (metric === 'wealth') return entry.netWorth > 0 || entry.totalSeconds > 0;
+      if (metric === 'streak') return entry.currentStreak > 0 || entry.longestStreak > 0;
+      return entry.totalSeconds > 0 || entry.todaySeconds > 0;
+    });
+
+    list.sort((a, b) => {
+      if (metric === 'wealth') {
+        return (b.netWorth - a.netWorth) || (b.totalSeconds - a.totalSeconds) || (a.userId - b.userId);
+      }
+      if (metric === 'streak') {
+        return (b.currentStreak - a.currentStreak)
+          || (b.longestStreak - a.longestStreak)
+          || (b.totalSeconds - a.totalSeconds)
+          || (a.userId - b.userId);
+      }
+      return (b.totalSeconds - a.totalSeconds) || (b.currentStreak - a.currentStreak) || (a.userId - b.userId);
+    });
+
+    return list.slice(0, 15).map((entry, idx) => ({ ...entry, rank: idx + 1 }));
+  }, [mergedPeople, metric]);
+
+  const metricValueOf = (entry, live) => {
+    if (metric === 'wealth') return entry.netWorth || 0;
+    if (metric === 'streak') return entry.currentStreak || entry.longestStreak || 0;
+    return (entry.totalSeconds || 0) + (live ? elapsedSec : 0);
   };
-  const leaderboard = data?.leaderboard || [];
-  const streakMin = data?.streakMinSeconds || 30;
-  const remainingToday = Math.max(0, streakMin - (me.todaySeconds || 0));
-  const todayProgress = Math.min(1, Math.max(0, (me.todaySeconds || 0) / streakMin));
-  const recentDays = Array.isArray(me.recentDays) ? me.recentDays : [];
 
-  const isStreakScope = scope === 'streak';
-  const metricOf = (entry) => (
-    isStreakScope
-      ? (entry.currentStreak || entry.longestStreak || 0)
-      : scope === 'today'
-        ? (entry.todaySeconds || 0)
-        : (entry.totalSeconds || 0)
+  const maxMetric = Math.max(
+    1,
+    ranked.length
+      ? metricValueOf(
+        ranked[0],
+        Boolean(ranked[0].isListening) || (Number(ranked[0].userId) === Number(user?.id) && isPlayingLocal),
+      )
+      : 0,
   );
-  const maxMetric = Math.max(1, leaderboard.length ? metricOf(leaderboard[0]) : 0);
+
+  const recentDays = Array.isArray(streakMe.recentDays) ? streakMe.recentDays : [];
+  const remainingToday = Math.max(0, streakMinSeconds - (streakMe.todaySeconds || 0));
 
   return (
-    <section className="pm-stats" aria-label="Chuỗi nghe và xếp hạng thời lượng">
-      <header className="pm-stats__head">
-        <h2>
-          <Trophy size={15} aria-hidden="true" />
-          Nghe lâu nhất
-        </h2>
-        <SegmentedControl
-          ariaLabel="Phạm vi xếp hạng nghe"
-          value={scope}
-          onChange={setScope}
-          options={SCOPE_OPTIONS}
-        />
-      </header>
-
-      <div className={`pm-streak-card${me.currentStreak > 0 ? ' is-active' : ''}${streakTierClass(me.currentStreak)}`} aria-label="Chuỗi nghe của bạn">
-        <div className="pm-streak-card__top">
-          <div className="pm-streak-card__hero">
-            <span className="pm-streak-card__emblem" aria-hidden="true">
-              <Flame size={16} />
+    <section
+      className={`pm-stats${embedded ? ' is-embedded' : ''}`}
+      aria-label="Bảng xếp hạng phòng nghe"
+    >
+      {showStreakStrip && (
+        <div
+          className={`pm-streak-strip${streakMe.currentStreak > 0 ? ' is-active' : ''}${streakTierClass(streakMe.currentStreak)}`}
+          aria-label="Chuỗi nghe của bạn"
+          title={`Kỷ lục ${streakMe.longestStreak} ngày · Hôm nay ${formatListenDuration(streakMe.todaySeconds)} · Tổng ${formatListenDuration(streakMe.totalSeconds)}`}
+        >
+          <div className="pm-streak-strip__left">
+            <span className="pm-streak-strip__badge">
+              <Flame size={13} aria-hidden="true" />
+              <strong>{streakMe.currentStreak} ngày</strong>
             </span>
-            <div className="pm-streak-card__copy">
-              <strong>{me.currentStreak} ngày</strong>
-              <span>Kỷ lục {me.longestStreak} ngày</span>
-            </div>
+            <span className={`pm-streak-strip__state${streakMe.activeToday ? ' is-done' : ''}`}>
+              {streakMe.activeToday
+                ? 'Đã giữ'
+                : (streakMe.todaySeconds > 0 ? `Còn ${remainingToday}s` : `Kỷ lục ${streakMe.longestStreak}n`)}
+            </span>
           </div>
-          <span className={`pm-streak-card__status${me.activeToday ? ' is-done' : ''}`}>
-            {me.activeToday ? (
-              <>
-                <Check size={11} aria-hidden="true" /> Đã giữ hôm nay
-              </>
-            ) : me.todaySeconds > 0 ? (
-              `Còn ${remainingToday}s`
-            ) : (
-              'Chưa giữ hôm nay'
-            )}
-          </span>
-        </div>
 
-        {!me.activeToday && me.todaySeconds > 0 && (
-          <span className="pm-streak-card__progress" aria-hidden="true">
-            <i style={{ transform: `scaleX(${todayProgress})` }} />
-          </span>
-        )}
-
-        {recentDays.length > 0 && (
-          <div className="pm-streak-week" role="list" aria-label="7 ngày nghe gần nhất">
-            {recentDays.map((day) => {
-              const title = `${shortDayVi(day.day)} · ${day.seconds > 0 ? formatListenDuration(day.seconds) : 'Chưa nghe'}${day.qualified ? ' (đạt chuỗi)' : ''}`;
-              return (
-                <div
+          {recentDays.length > 0 && (
+            <div className="pm-streak-dots" role="list" aria-label="7 ngày nghe gần nhất">
+              {recentDays.map((day) => (
+                <span
                   key={day.day}
                   role="listitem"
-                  className={`pm-streak-day${day.qualified ? ' is-hit' : ''}${day.isToday ? ' is-today' : ''}${!day.qualified && day.seconds > 0 ? ' is-partial' : ''}`}
-                  title={title}
+                  className={`pm-streak-dot${day.qualified ? ' is-hit' : ''}${day.isToday ? ' is-today' : ''}${!day.qualified && day.seconds > 0 ? ' is-partial' : ''}`}
+                  title={`${day.label} (${shortDayVi(day.day)}): ${day.seconds > 0 ? formatListenDuration(day.seconds) : 'Chưa nghe'}`}
                 >
-                  <span className="pm-streak-day__dot" aria-hidden="true">
-                    {day.qualified && <Check size={10} strokeWidth={3} />}
-                  </span>
-                  <span className="pm-streak-day__label">{day.label}</span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="pm-streak-card__totals">
-          <div>
-            <span>Hôm nay</span>
-            <strong>{formatListenDuration(me.todaySeconds)}</strong>
-          </div>
-          <div>
-            <span>Tổng nghe</span>
-            <strong>{formatListenDuration(me.totalSeconds)}</strong>
-          </div>
+                  {day.qualified ? <Check size={9} strokeWidth={3} aria-hidden="true" /> : day.label.replace('T', '')}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
+      )}
+
+      <div className="pm-stats__toolbar">
+        <SegmentedControl
+          ariaLabel="Chỉ số xếp hạng"
+          value={metric}
+          onChange={setMetric}
+          options={METRIC_OPTIONS}
+        />
       </div>
 
-      <TabTransition key={scope} minHeight={96}>
-        {loading && !data ? (
+      <TabTransition key={metric} minHeight={160}>
+        {loading && !mergedPeople.length ? (
           <div className="pm-stats__skeleton" aria-busy="true">
-            <Skeleton height={30} radius={6} />
-            <Skeleton height={30} radius={6} />
+            <Skeleton height={34} radius={8} />
+            <Skeleton height={34} radius={8} />
+            <Skeleton height={34} radius={8} />
           </div>
-        ) : leaderboard.length === 0 ? (
+        ) : ranked.length === 0 ? (
           <p className="pm-stats__empty">
-            {scope === 'today'
-              ? 'Hôm nay chưa ai có thời lượng nghe.'
-              : isStreakScope
-                ? 'Chưa có ai lập chuỗi nghe. Nghe ít nhất 30s để bắt đầu.'
-                : 'Chưa có dữ liệu nghe. Bật phát nhạc để bắt đầu tính chuỗi.'}
+            {metric === 'streak'
+              ? `Chưa có ai lập chuỗi nghe. Nghe ≥ ${streakMinSeconds}s/ngày để bắt đầu.`
+              : metric === 'wealth'
+                ? 'Chưa có dữ liệu tài sản. Bật phát nhạc để nhận 200đ/phút.'
+                : 'Chưa có dữ liệu nghe. Bật phát nhạc để bắt đầu.'}
           </p>
         ) : (
-          <FlipList className="pm-stats__list" resetKey={scope} role="list" aria-label="Bảng xếp hạng người nghe">
-            {leaderboard.map((entry) => {
+          <FlipList className="pm-stats__list" resetKey={metric} role="list" aria-label="Danh sách xếp hạng">
+            {ranked.map((entry) => {
               const mine = Number(entry.userId) === Number(user?.id);
-              const live = Boolean(entry.isListening) || (mine && session?.status === 'PLAYING' && Boolean(session?.video));
-              const rawValue = metricOf(entry);
-              const value = !isStreakScope && live ? rawValue + elapsedSec : rawValue;
+              const live = Boolean(entry.isListening) || (mine && isPlayingLocal);
+              const value = metricValueOf(entry, live);
               const ratio = Math.min(1, Math.max(0.05, value / maxMetric));
+              const liveToday = (entry.todaySeconds || 0) + (live ? elapsedSec : 0);
+              const liveTotal = (entry.totalSeconds || 0) + (live ? elapsedSec : 0);
+
               return (
                 <div
                   key={entry.userId}
@@ -246,23 +216,34 @@ export default function ListeningStats() {
                     />
                     {live && <i className="pm-live-dot is-ring" title="Đang nghe trực tiếp" />}
                   </span>
+
                   <div className="pm-stats__who">
                     <div className="pm-stats__line">
                       <span className="pm-stats__name" title={entry.name}>
                         {mine ? 'Bạn' : entry.name}
                       </span>
-                      {!isStreakScope && entry.currentStreak > 0 && (
+                      {metric !== 'streak' && entry.currentStreak > 0 && (
                         <span
                           className={`pm-stats__streak${streakTierClass(entry.currentStreak)}`}
-                          title={`Chuỗi ${entry.currentStreak} ngày liên tiếp · Kỷ lục ${entry.longestStreak} ngày`}
+                          title={`Chuỗi ${entry.currentStreak} ngày liên tiếp`}
                         >
                           <Flame size={10} aria-hidden="true" />
                           {entry.currentStreak}
                         </span>
                       )}
-                      {isStreakScope && entry.longestStreak > entry.currentStreak && (
+                      {metric === 'streak' && entry.longestStreak > entry.currentStreak && (
                         <span className="pm-stats__record" title={`Kỷ lục ${entry.longestStreak} ngày`}>
-                          max {entry.longestStreak}
+                          kỷ lục {entry.longestStreak}
+                        </span>
+                      )}
+                      {metric === 'wealth' && liveTotal > 0 && (
+                        <span className="pm-stats__record">
+                          {formatListenDuration(liveTotal)}
+                        </span>
+                      )}
+                      {metric === 'duration' && liveToday > 0 && (
+                        <span className="pm-stats__record">
+                          hôm nay {formatListenDuration(liveToday)}
                         </span>
                       )}
                     </div>
@@ -270,25 +251,25 @@ export default function ListeningStats() {
                       <i style={{ transform: `scaleX(${ratio})` }} />
                     </span>
                   </div>
-                  <div className="pm-stats__right">
-                    <strong className="pm-stats__time">
-                      {isStreakScope ? `${entry.currentStreak} ngày` : formatListenDuration(value)}
-                    </strong>
-                    {entry.balance > 0 && (
-                      <small className="pm-stats__money">{Math.round(entry.balance).toLocaleString('vi-VN')}đ</small>
+
+                  <strong className="pm-stats__time">
+                    {metric === 'streak' ? (
+                      `${entry.currentStreak} ngày`
+                    ) : metric === 'wealth' ? (
+                      <span className="pm-stats__wealth">
+                        <Coins size={12} aria-hidden="true" />
+                        <AnimatedNumber value={entry.netWorth} duration={450} formatFn={formatVndCompact} />
+                      </span>
+                    ) : (
+                      formatListenDuration(value)
                     )}
-                  </div>
+                  </strong>
                 </div>
               );
             })}
           </FlipList>
         )}
       </TabTransition>
-
-      <p className="pm-stats__note">
-        {!socketConnected ? 'Đang kết nối lại… · ' : ''}
-        Nghe ≥ {streakMin}s mỗi ngày (giờ VN) để nối chuỗi.
-      </p>
     </section>
   );
 }

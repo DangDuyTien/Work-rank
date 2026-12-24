@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUp, Cast, Check, Copy, Keyboard, Link2, ListMusic, ListPlus, Loader2,
-  MonitorPlay, MonitorSmartphone, PictureInPicture2, Play, Plus, Radio,
-  RefreshCw, Search, Send, ShieldCheck, SkipForward, Trash2, UserPlus, X,
+  ArrowUp, Bookmark, Cast, Check, Copy, Keyboard, Link2, ListPlus, Loader2,
+  MonitorPlay, MonitorSmartphone, PictureInPicture2, Play, Radio,
+  RefreshCw, Search, Send, ShieldCheck, SkipForward, Sparkles, Trash2, UserPlus, Wallet, X,
 } from 'lucide-react';
 import {
-  PageShell, PageHeader, Card, Button, Notice, AnimatedModal, AnimatedCollapse, SegmentedControl,
-  Skeleton, AnimatedList, AnimatedListItem,
+  PageShell, PageHeader, Card, Button, Notice, AnimatedModal, AnimatedCollapse,
+  AnimatedNumber, SegmentedControl, Skeleton, AnimatedList, AnimatedListItem,
 } from '../components/ui';
 import MiniPlayer, { MediaControls, PIP_WIDTH, PIP_HEIGHT } from '../components/privateMedia/MiniPlayer';
 import SeekBar from '../components/privateMedia/SeekBar';
@@ -18,6 +18,7 @@ import OfficeMarket from '../components/privateMedia/OfficeMarket';
 import PlaylistPanel from '../components/privateMedia/PlaylistPanel';
 import { formatTime } from '../components/privateMedia/mediaTime';
 import useMediaClock from '../hooks/useMediaClock';
+import usePrivateMediaEconomy, { formatVndCompact } from '../hooks/usePrivateMediaEconomy';
 import { usePrivateMedia } from '../context/PrivateMediaContext';
 import { privateMediaApi, codeFrom, messageFrom } from '../services/privateMediaApi';
 import { useAuth } from '../context/AuthContext';
@@ -133,6 +134,7 @@ function TransportBar({ canControl, activationNeeded, onActivate, nextTitle }) {
             showVolume={false}
             showSeek
             showTrackNav
+            showStop={false}
             hasPrevious={hasPrevious}
             hasNext={hasNext}
             nextTitle={nextTitle}
@@ -141,7 +143,6 @@ function TransportBar({ canControl, activationNeeded, onActivate, nextTitle }) {
             canControl={canControl}
             onCommand={(action, payload) => (action === 'SEEK' ? seekTo(payload?.position) : sendCommand(action, payload))}
           />
-          <span className="pm-volume-label">Âm lượng của bạn</span>
           <VolumeBar volume={volume.volume} muted={volume.muted} onToggleMute={volume.toggleMute} onVolume={volume.setVolume} />
         </div>
         {session?.playlist?.total > 0 && (
@@ -159,17 +160,83 @@ function TransportBar({ canControl, activationNeeded, onActivate, nextTitle }) {
   );
 }
 
+function ResultRow({ item, index, isCurrent, canControl, canQueue, busyAction, onPlay, onQueue, onSave, subMeta }) {
+  const playBusy = busyAction === `load:${item.videoId}`;
+  const queueBusy = busyAction === `queue:${item.videoId}`;
+  const title = item.title || item.videoId;
+
+  return (
+    <li className={`pm-result pm-result--clean${isCurrent ? ' is-current' : ''}`}>
+      <button
+        type="button"
+        className="pm-result__main"
+        onClick={() => onPlay(item)}
+        disabled={!canControl || playBusy}
+        aria-label={`Phát ${title}`}
+        title={canControl ? `Bấm để phát: ${title}` : title}
+      >
+        <span className="pm-result__index" aria-hidden="true">
+          {playBusy
+            ? <Loader2 size={13} className="pm-spin" />
+            : isCurrent
+              ? <Play size={12} />
+              : (index + 1)}
+        </span>
+        <span className="pm-result__body">
+          <strong>{title}</strong>
+          <span>{subMeta}</span>
+        </span>
+      </button>
+
+      <div className="pm-result__actions">
+        <button
+          type="button"
+          className="pm-result__icon-btn"
+          onClick={() => onQueue(item)}
+          disabled={!canQueue || queueBusy}
+          aria-label={`Thêm ${title} vào hàng chờ`}
+          title="Thêm vào hàng chờ"
+        >
+          {queueBusy ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : <ListPlus size={15} aria-hidden="true" />}
+        </button>
+        <button
+          type="button"
+          className="pm-result__icon-btn"
+          onClick={() => onSave(item)}
+          aria-label={`Lưu ${title} vào playlist`}
+          title="Lưu vào playlist"
+        >
+          <Bookmark size={14} aria-hidden="true" />
+        </button>
+      </div>
+    </li>
+  );
+}
+
 export default function PrivateMedia() {
   const { user } = useAuth();
   const pm = usePrivateMedia();
   const { session, status, accessLoading, permissions, playlists } = pm;
   const compact = useCompactLayout();
-  const [mobileView, setMobileView] = useState('listen');
+  const [mobileSection, setMobileSection] = useState('library');
+  const [libraryTab, setLibraryTab] = useState('search');
+  const [communityTab, setCommunityTab] = useState('chat');
+  const [marketOpen, setMarketOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
-  const showListen = !compact || mobileView === 'listen';
-  const showQueue = !compact || mobileView === 'queue';
-  const showChat = !compact || mobileView === 'chat';
+
+  const showLibraryCol = !compact || mobileSection === 'library';
+  const showCommunityCol = !compact || mobileSection === 'community';
+  const showSearchPane = showLibraryCol && libraryTab === 'search';
+  const showQueuePane = showLibraryCol && libraryTab === 'queue';
+  const showPlaylistsPane = showLibraryCol && libraryTab === 'playlists';
+  const showChatPane = showCommunityCol && communityTab === 'chat';
+  const showRoomPane = showCommunityCol && communityTab === 'room';
+  const showRankPane = showCommunityCol && communityTab === 'rank';
+
+  const economy = usePrivateMediaEconomy({ pollActive: marketOpen || showRankPane });
+
   const queuedCount = session?.queue?.length || 0;
+  const roomPeople = pm.room?.participants?.length || 0;
   const nextTrack = session?.queue?.[0] || session?.playlist?.next;
   const autoplayEnabled = Boolean(session?.autoplayEnabled);
   const relatedAvailable = status ? Boolean(status.youtube?.related ?? status.youtube?.search) : true;
@@ -619,15 +686,34 @@ export default function PrivateMedia() {
         title="Điều khiển media"
         description="Nghe riêng hoặc nghe chung với mọi người trong phòng."
         actions={(
-          <>
-            <Button variant="secondary" size="sm" onClick={pm.refreshStatus} disabled={pm.loading}>
-              <RefreshCw size={14} aria-hidden="true" /> Làm mới
-            </Button>
-            <Button variant={miniOpen ? 'primary' : 'accent'} size="sm" onClick={openMini}>
+          <div className="pm-header-actions">
+            <SegmentedControl
+              ariaLabel="Chế độ nghe"
+              value={pm.roomMode}
+              onChange={pm.setRoomMode}
+              options={[{ key: 'private', label: 'Nghe riêng' }, { key: 'shared', label: 'Nghe chung' }]}
+            />
+            <button
+              type="button"
+              className={`pm-wallet-chip${economy.activelyEarning ? ' is-earning' : ''}`}
+              onClick={() => { setMarketOpen(true); economy.refresh({ silent: true }); }}
+              aria-label="Mở Chợ Công Sở"
+              title="Mở Chợ Công Sở · Nghe nhạc nhận 200đ/phút"
+            >
+              <Wallet size={14} aria-hidden="true" />
+              {economy.activelyEarning && <i className="pm-live-dot" aria-hidden="true" />}
+              <strong>
+                {economy.maskBalance
+                  ? '••••••đ'
+                  : <AnimatedNumber value={economy.wallet.netWorth} duration={450} formatFn={formatVndCompact} />}
+              </strong>
+              {economy.earnedBadge && <em className="pm-wallet-chip__earned">{economy.earnedBadge}</em>}
+            </button>
+            <Button variant={miniOpen ? 'primary' : 'secondary'} size="sm" onClick={openMini}>
               <PictureInPicture2 size={14} aria-hidden="true" />
               {miniOpen ? 'Đóng cửa sổ nhỏ' : 'Cửa sổ nhỏ'}
             </Button>
-          </>
+          </div>
         )}
       />
 
@@ -636,41 +722,21 @@ export default function PrivateMedia() {
 
       <div className="pm-layout">
         <div className="pm-main">
-          {/* Compact, neutral audio-only player (keeps discreet colors). */}
+          {/* Compact, neutral audio-only player */}
           <Card className="pm-now" aria-label="Bài đang nghe">
-            <div className="pm-now__room">
-              <SegmentedControl
-                ariaLabel="Chế độ nghe"
-                value={pm.roomMode}
-                onChange={pm.setRoomMode}
-                options={[{ key: 'private', label: 'Nghe riêng' }, { key: 'shared', label: 'Nghe chung' }]}
-              />
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoplayEnabled}
-                className={`pm-autoplay-toggle${autoplayEnabled ? ' is-on' : ''}`}
-                disabled={!canControl || !relatedAvailable || pm.busyAction === 'SET_AUTOPLAY'}
-                onClick={toggleAutoplay}
-                title={relatedAvailable
-                  ? 'Tự động phát video gợi ý của YouTube khi hết hàng chờ (không cần thêm vào danh sách phát)'
-                  : 'Cần cấu hình YOUTUBE_API_KEY trên máy chủ để lấy video gợi ý'}
-              >
-                <span className="pm-autoplay-toggle__track" aria-hidden="true">
-                  <span className="pm-autoplay-toggle__thumb" />
-                </span>
-                <span>Tự phát gợi ý</span>
-              </button>
-            </div>
-
             <div className="pm-now__head">
               <div className="pm-now__art" aria-hidden="true">
-                <Radio size={20} />
+                <Radio size={18} />
               </div>
               <div className="pm-now__meta">
                 <span className="pm-now__eyebrow">
                   <span className={`pm-now__dot${session?.status === 'PLAYING' ? ' is-live' : ''}`} aria-hidden="true" />
                   {pm.roomMode === 'shared' ? 'Phòng nghe chung' : 'Chỉ phát âm thanh'}
+                  {session?.video && (
+                    <span className="pm-now__status-inline">
+                      · {session.status === 'PLAYING' ? 'Đang phát' : session.status === 'PAUSED' ? 'Tạm dừng' : 'Đã dừng'}
+                    </span>
+                  )}
                 </span>
                 <h2 title={session?.video?.title || ''}>
                   {session?.video?.title || 'Chưa có video nào đang phát'}
@@ -678,14 +744,9 @@ export default function PrivateMedia() {
                 <p>
                   {session?.video
                     ? (session.video.channelTitle || 'YouTube')
-                    : 'Chọn video từ ô tìm kiếm, danh sách phát hoặc hàng chờ bên dưới.'}
+                    : 'Tìm video hoặc chọn từ danh sách phát bên dưới.'}
                 </p>
               </div>
-              <span className="pm-now__state">
-                {session?.video
-                  ? (session.status === 'PLAYING' ? 'Đang phát' : session.status === 'PAUSED' ? 'Tạm dừng' : 'Đã dừng')
-                  : 'Chưa có video'}
-              </span>
             </div>
 
             <TransportBar
@@ -695,29 +756,49 @@ export default function PrivateMedia() {
               nextTitle={nextTrack?.title || suggestedNext?.title || null}
             />
 
-            {(nextTrack || autoplayEnabled) && (
+            <div className="pm-now__footer">
+              {(nextTrack || autoplayEnabled) ? (
+                <button
+                  type="button"
+                  className="pm-now__up-next"
+                  disabled={!canControl || !session?.video || pm.busyAction === 'NEXT'}
+                  onClick={() => pm.sendCommand('NEXT')}
+                  title={canControl && session?.video
+                    ? `Bấm để chuyển ngay sang: ${nextTrack?.title || suggestedNext?.title || 'bài tiếp theo'}`
+                    : undefined}
+                >
+                  {pm.busyAction === 'NEXT'
+                    ? <Loader2 size={13} className="pm-spin" aria-hidden="true" />
+                    : <SkipForward size={13} aria-hidden="true" />}
+                  <span>{nextTrack ? 'Tiếp theo' : 'Gợi ý'}</span>
+                  <strong>
+                    {nextTrack
+                      ? (nextTrack.title || nextTrack.videoId)
+                      : suggestedLoading
+                        ? 'Đang tìm video gợi ý…'
+                        : (suggestedNext?.title || suggestedNext?.videoId || 'Tự chuyển video gợi ý khi hết bài')}
+                  </strong>
+                </button>
+              ) : (
+                <span className="pm-now__idle-next">Chưa có bài kế tiếp</span>
+              )}
+
               <button
                 type="button"
-                className="pm-now__up-next"
-                disabled={!canControl || !session?.video || pm.busyAction === 'NEXT'}
-                onClick={() => pm.sendCommand('NEXT')}
-                title={canControl && session?.video
-                  ? `Bấm để chuyển ngay sang: ${nextTrack?.title || suggestedNext?.title || 'bài tiếp theo'}`
-                  : undefined}
+                role="switch"
+                aria-checked={autoplayEnabled}
+                aria-label="Tự phát gợi ý"
+                className={`pm-autoplay-chip${autoplayEnabled ? ' is-on' : ''}`}
+                disabled={!canControl || !relatedAvailable || pm.busyAction === 'SET_AUTOPLAY'}
+                onClick={toggleAutoplay}
+                title={relatedAvailable
+                  ? 'Tự phát gợi ý YouTube khi hết hàng chờ'
+                  : 'Cần cấu hình YOUTUBE_API_KEY trên máy chủ để lấy video gợi ý'}
               >
-                {pm.busyAction === 'NEXT'
-                  ? <Loader2 size={14} className="pm-spin" aria-hidden="true" />
-                  : <SkipForward size={14} aria-hidden="true" />}
-                <span>{nextTrack ? 'Tiếp theo' : 'Gợi ý'}</span>
-                <strong>
-                  {nextTrack
-                    ? (nextTrack.title || nextTrack.videoId)
-                    : suggestedLoading
-                      ? 'Đang tìm video gợi ý…'
-                      : (suggestedNext?.title || suggestedNext?.videoId || 'Tự chuyển video gợi ý khi hết bài')}
-                </strong>
+                <Sparkles size={13} aria-hidden="true" />
+                <span>Tự phát gợi ý</span>
               </button>
-            )}
+            </div>
 
             {pm.player.waitingForAdvance && (
               <p className="pm-now__handoff" role="status">
@@ -737,258 +818,270 @@ export default function PrivateMedia() {
           {compact && (
             <nav className="pm-mobile-views" aria-label="Khu vực Media">
               <SegmentedControl
-                ariaLabel="Hiển thị" value={mobileView} onChange={setMobileView}
+                ariaLabel="Hiển thị"
+                value={mobileSection}
+                onChange={setMobileSection}
                 options={[
-                  { key: 'listen', label: 'Đang nghe' },
-                  { key: 'queue', label: `Hàng chờ (${queuedCount})` },
-                  { key: 'chat', label: pm.chat.unread ? `Chat (${pm.chat.unread > 9 ? '9+' : pm.chat.unread})` : 'Chat' },
+                  { key: 'library', label: queuedCount > 0 ? `Thư viện (${queuedCount})` : 'Thư viện' },
+                  {
+                    key: 'community',
+                    label: pm.chat.unread
+                      ? `Cộng đồng (${pm.chat.unread > 9 ? '9+' : pm.chat.unread})`
+                      : 'Cộng đồng',
+                  },
                 ]}
               />
             </nav>
           )}
-          <Card className="pm-search pm-view" hidden={!showListen} aria-hidden={!showListen} inert={!showListen ? '' : undefined}>
-            <form onSubmit={runSearch} className="pm-search__form">
-              <div className="pm-search__field">
-                <Search size={16} aria-hidden="true" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={searchAvailable ? 'Tìm video YouTube hoặc dán link…' : 'Dán link YouTube — nhiều link cách nhau bởi dấu cách…'}
-                  aria-label="Tìm video YouTube hoặc dán link"
-                  spellCheck={false}
-                />
-                {query && (
-                  <button type="button" className="pm-search__clear" onClick={() => { setQuery(''); setResults([]); setSearchNote(null); }} aria-label="Xóa nội dung tìm kiếm">
-                    <X size={14} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-              <Button type="submit" variant="primary" disabled={searching || !query.trim()}>
-                {searching ? <Loader2 size={15} className="pm-spin" aria-hidden="true" /> : <Search size={15} aria-hidden="true" />}
-                {searchAvailable ? 'Tìm' : 'Tra liên kết'}
-              </Button>
-            </form>
 
-            {searchNote && <p role="status" className="pm-search__note">{searchNote}</p>}
-            {!searching && results.length > 1 && (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={!canQueue || Boolean(pm.busyAction)}
-                onClick={() => loadVideo(results[0], results.slice(0, 50), { playNow: false })}
-              >
-                <ListPlus size={14} aria-hidden="true" /> Thêm {Math.min(results.length, 50)} kết quả vào hàng chờ
-              </Button>
-            )}
-            {!searchAvailable && !searchNote && (
-              <p className="pm-search__note">
-                Tìm theo tên đang tạm ngưng. Dán liên kết YouTube để chọn bài trước khi phát.
-              </p>
-            )}
+          {/* Single tabbed Library card: Tìm kiếm · Hàng chờ · Danh sách phát */}
+          <Card
+            className="pm-library pm-view"
+            hidden={!showLibraryCol}
+            aria-hidden={!showLibraryCol}
+            inert={!showLibraryCol ? '' : undefined}
+          >
+            <div className="pm-card-tabs">
+              <SegmentedControl
+                ariaLabel="Thư viện media"
+                value={libraryTab}
+                onChange={setLibraryTab}
+                options={[
+                  { key: 'search', label: 'Tìm kiếm' },
+                  { key: 'queue', label: queuedCount > 0 ? `Hàng chờ (${queuedCount})` : 'Hàng chờ' },
+                  { key: 'playlists', label: 'Danh sách phát' },
+                ]}
+              />
+            </div>
 
-            {searching && (
-              <div className="pm-results" aria-busy="true">
-                {[0, 1, 2].map((key) => (
-                  <div key={key} className="pm-result is-skeleton">
-                    <Skeleton width={104} height={60} radius={4} />
-                    <div className="pm-result__body"><Skeleton height={13} width="70%" /><Skeleton height={11} width="40%" /></div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {!searching && results.length > 0 && (
-              <ul className="pm-results">
-                {results.map((item, index) => (
-                  <li key={item.videoId} className={`pm-result pm-result--text${currentVideoId === item.videoId ? ' is-current' : ''}`}>
-                    <span className="pm-result__index" aria-hidden="true">{index + 1}</span>
-                    <div className="pm-result__body">
-                      <strong title={item.title || item.videoId}>{item.title || item.videoId}</strong>
-                      <span>
-                        {item.channelTitle || 'YouTube'}
-                        {item.durationSeconds ? ` · ${formatTime(item.durationSeconds)}` : ''}
-                      </span>
-                    </div>
-                    <div className="pm-result__actions">
-                      <Button
-                        variant={currentVideoId === item.videoId ? 'secondary' : 'accent'}
-                        size="sm"
-                        onClick={() => loadVideo(item, [], { playNow: true })}
-                        disabled={!canControl || pm.busyAction === `load:${item.videoId}`}
-                        title="Phát ngay video này"
-                      >
-                        {pm.busyAction === `load:${item.videoId}` ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-                        {pm.roomMode === 'shared' ? 'Phát ngay' : 'Phát'}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => loadVideo(item, [], { playNow: false })}
-                        disabled={!canQueue || pm.busyAction === `queue:${item.videoId}`}
-                        aria-label={`Thêm ${item.title || item.videoId} vào hàng chờ`}
-                        title="Thêm vào hàng chờ (phát sau bài hiện tại)"
-                      >
-                        {pm.busyAction === `queue:${item.videoId}` ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : <ListPlus size={14} aria-hidden="true" />}
-                        Hàng chờ
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => openSaveDialog(item)}
-                        aria-label={`Lưu ${item.title || item.videoId} vào playlist`}
-                        title="Lưu vào playlist để nghe lại sau"
-                      >
-                        <ListMusic size={14} aria-hidden="true" />
-                        Playlist
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {!searching && !query && results.length === 0 && recentVideos.length > 0 && (
-              <div className="pm-recent">
-                <div className="pm-recent__head">
-                  <span>Đã phát gần đây</span>
-                  <button type="button" onClick={loadRecent} aria-label="Làm mới danh sách gần đây"><RefreshCw size={13} aria-hidden="true" /></button>
+            <div
+              className="pm-search pm-tab-pane"
+              hidden={!showSearchPane}
+              aria-hidden={!showSearchPane}
+              inert={!showSearchPane ? '' : undefined}
+            >
+              <form onSubmit={runSearch} className="pm-search__form">
+                <div className="pm-search__field">
+                  <Search size={16} aria-hidden="true" />
+                  <input
+                    type="text"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder={searchAvailable ? 'Tìm video YouTube hoặc dán link…' : 'Dán link YouTube — nhiều link cách nhau bởi dấu cách…'}
+                    aria-label="Tìm video YouTube hoặc dán link"
+                    spellCheck={false}
+                  />
+                  {query && (
+                    <button type="button" className="pm-search__clear" onClick={() => { setQuery(''); setResults([]); setSearchNote(null); }} aria-label="Xóa nội dung tìm kiếm">
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
+                <Button type="submit" variant="primary" disabled={searching || !query.trim()}>
+                  {searching ? <Loader2 size={15} className="pm-spin" aria-hidden="true" /> : <Search size={15} aria-hidden="true" />}
+                  {searchAvailable ? 'Tìm' : 'Tra liên kết'}
+                </Button>
+              </form>
+
+              {searchNote && <p role="status" className="pm-search__note">{searchNote}</p>}
+              {!searching && results.length > 1 && (
+                <div className="pm-search__bulk">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!canQueue || Boolean(pm.busyAction)}
+                    onClick={() => loadVideo(results[0], results.slice(0, 50), { playNow: false })}
+                  >
+                    <ListPlus size={14} aria-hidden="true" /> Thêm {Math.min(results.length, 50)} kết quả vào hàng chờ
+                  </Button>
+                </div>
+              )}
+              {!searchAvailable && !searchNote && (
+                <p className="pm-search__note">
+                  Tìm theo tên đang tạm ngưng. Dán liên kết YouTube để chọn bài trước khi phát.
+                </p>
+              )}
+
+              {searching && (
+                <div className="pm-results" aria-busy="true">
+                  {[0, 1, 2].map((key) => (
+                    <div key={key} className="pm-result is-skeleton">
+                      <div className="pm-result__body"><Skeleton height={13} width="70%" /><Skeleton height={11} width="40%" /></div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {!searching && results.length > 0 && (
                 <ul className="pm-results">
-                  {recentVideos.map((item, index) => (
-                    <li key={item.videoId} className={`pm-result pm-result--text${currentVideoId === item.videoId ? ' is-current' : ''}`}>
-                      <span className="pm-result__index" aria-hidden="true">{index + 1}</span>
-                      <div className="pm-result__body">
-                        <strong title={item.title || item.videoId}>{item.title || item.videoId}</strong>
-                        <span>
-                          {item.channelTitle || 'YouTube'}
-                          {item.lastPlayedAt ? ` · ${relativeTime(item.lastPlayedAt)}` : ''}
-                        </span>
-                      </div>
-                      <div className="pm-result__actions">
-                        <Button
-                          variant={currentVideoId === item.videoId ? 'secondary' : 'accent'}
-                          size="sm"
-                          onClick={() => loadVideo(item, [], { playNow: true })}
-                          disabled={!canControl || pm.busyAction === `load:${item.videoId}`}
-                        >
-                          {pm.busyAction === `load:${item.videoId}` ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-                          {pm.roomMode === 'shared' ? 'Phát ngay' : 'Phát'}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => loadVideo(item, [], { playNow: false })}
-                          disabled={!canQueue || pm.busyAction === `queue:${item.videoId}`}
-                          aria-label={`Thêm ${item.title || item.videoId} vào hàng chờ`}
-                        >
-                          {pm.busyAction === `queue:${item.videoId}` ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : <ListPlus size={14} aria-hidden="true" />}
-                          Hàng chờ
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => openSaveDialog(item)}
-                          aria-label={`Lưu ${item.title || item.videoId} vào playlist`}
-                        >
-                          <ListMusic size={14} aria-hidden="true" />
-                          Playlist
-                        </Button>
-                      </div>
-                    </li>
+                  {results.map((item, index) => (
+                    <ResultRow
+                      key={item.videoId}
+                      item={item}
+                      index={index}
+                      isCurrent={currentVideoId === item.videoId}
+                      canControl={canControl}
+                      canQueue={canQueue}
+                      busyAction={pm.busyAction}
+                      onPlay={(v) => loadVideo(v, [], { playNow: true })}
+                      onQueue={(v) => loadVideo(v, [], { playNow: false })}
+                      onSave={openSaveDialog}
+                      subMeta={`${item.channelTitle || 'YouTube'}${item.durationSeconds ? ` · ${formatTime(item.durationSeconds)}` : ''}`}
+                    />
                   ))}
                 </ul>
+              )}
+
+              {!searching && !query.trim() && results.length === 0 && recentVideos.length > 0 && (
+                <div className="pm-recent">
+                  <div className="pm-recent__head">
+                    <span>Đã phát gần đây</span>
+                    <button type="button" onClick={loadRecent} aria-label="Làm mới danh sách gần đây"><RefreshCw size={13} aria-hidden="true" /></button>
+                  </div>
+                  <ul className="pm-results">
+                    {recentVideos.slice(0, 5).map((item, index) => (
+                      <ResultRow
+                        key={item.videoId}
+                        item={item}
+                        index={index}
+                        isCurrent={currentVideoId === item.videoId}
+                        canControl={canControl}
+                        canQueue={canQueue}
+                        busyAction={pm.busyAction}
+                        onPlay={(v) => loadVideo(v, [], { playNow: true })}
+                        onQueue={(v) => loadVideo(v, [], { playNow: false })}
+                        onSave={openSaveDialog}
+                        subMeta={`${item.channelTitle || 'YouTube'}${item.lastPlayedAt ? ` · ${relativeTime(item.lastPlayedAt)}` : ''}`}
+                      />
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+
+            <div
+              className="pm-queue-card pm-tab-pane"
+              hidden={!showQueuePane}
+              aria-hidden={!showQueuePane}
+              inert={!showQueuePane ? '' : undefined}
+            >
+              <div className="pm-queue-card__head">
+                <div className="pm-queue-card__title">
+                  <h2>Hàng chờ <span className="pm-count">{queuedCount}</span></h2>
+                  {session?.playlist && (
+                    <span className="pm-queue-card__source">
+                      {session.playlist.title} · {session.playlist.mode === 'shuffle' ? 'ngẫu nhiên' : 'tuần tự'} · còn {session.playlist.remaining}/{session.playlist.total}
+                    </span>
+                  )}
+                </div>
+                {canControl && queuedCount > 0 && (
+                  <Button size="sm" variant="secondary" disabled={Boolean(pm.busyAction)} onClick={() => pm.sendCommand('QUEUE_CLEAR')}>
+                    Xóa hàng chờ
+                  </Button>
+                )}
               </div>
-            )}
-          </Card>
 
-          <Card className="pm-queue-card pm-view" hidden={!showQueue} aria-hidden={!showQueue} inert={!showQueue ? '' : undefined}>
-            <div className="pm-queue-card__head">
-              <h2><span className="pm-section-kicker">THỨ TỰ PHÁT</span>Hàng chờ <span className="pm-count">{queuedCount}</span></h2>
-              {session?.playlist && (
-                <span className="pm-queue-card__source">
-                  {session.playlist.title} · {session.playlist.mode === 'shuffle' ? 'ngẫu nhiên' : 'tuần tự'} · còn {session.playlist.remaining}/{session.playlist.total}
-                </span>
+              {session?.queue?.length ? (
+                <AnimatedList className="pm-queue">
+                  {session.queue.map((item, index) => (
+                    <AnimatedListItem key={item.id} index={index} className="pm-queue__row">
+                      <span className="pm-queue__number">{String(index + 1).padStart(2, '0')}</span>
+                      <strong>{item.title || item.videoId}</strong>
+                      {item.source === 'playlist' && <em className="pm-queue__tag">playlist</em>}
+                      {canControl && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={index === 0 || Boolean(pm.busyAction)}
+                            aria-label={`Đưa ${item.title} lên trước`}
+                            onClick={() => {
+                              const ids = session.queue.map((entry) => entry.id);
+                              [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
+                              pm.sendCommand('QUEUE_REORDER', { itemIds: ids });
+                            }}
+                          >
+                            <ArrowUp size={16} aria-hidden="true" />
+                          </button>
+                          <button type="button" disabled={Boolean(pm.busyAction)} aria-label={`Xóa ${item.title} khỏi hàng chờ`} onClick={() => pm.sendCommand('QUEUE_REMOVE', { itemId: item.id })}>
+                            <Trash2 size={16} aria-hidden="true" />
+                          </button>
+                        </>
+                      )}
+                    </AnimatedListItem>
+                  ))}
+                </AnimatedList>
+              ) : (
+                <p className="pm-rail__note">Chưa có bài trong hàng chờ. Bấm nút dấu cộng ở kết quả tìm kiếm để thêm bài nghe tiếp.</p>
+              )}
+
+              {queuedCount > 0 && (
+                <p className="pm-rail__note pm-queue-card__auto">
+                  Hết bài sẽ tự phát bài kế tiếp trong hàng chờ.
+                </p>
               )}
             </div>
 
-            {session?.playlist?.next && (
-              <button
-                type="button"
-                className="pm-queue-card__next"
-                disabled={!canControl || !session?.video || pm.busyAction === 'NEXT'}
-                onClick={() => pm.sendCommand('NEXT')}
-                title={`Bấm để chuyển ngay sang: ${session.playlist.next.title || session.playlist.next.videoId}`}
-              >
-                <SkipForward size={13} aria-hidden="true" />
-                <span><strong>Tiếp theo từ danh sách:</strong> {session.playlist.next.title || session.playlist.next.videoId}</span>
-              </button>
-            )}
-
-            {session?.queue?.length ? (
-              <AnimatedList className="pm-queue">
-                {session.queue.map((item, index) => (
-                  <AnimatedListItem key={item.id} index={index} className="pm-queue__row">
-                    <span className="pm-queue__number">{String(index + 1).padStart(2, '0')}</span>
-                    <strong>{item.title || item.videoId}</strong>
-                    {item.source === 'playlist' && <em className="pm-queue__tag">playlist</em>}
-                    {canControl && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={index === 0 || Boolean(pm.busyAction)}
-                          aria-label={`Đưa ${item.title} lên trước`}
-                          onClick={() => {
-                            const ids = session.queue.map((entry) => entry.id);
-                            [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
-                            pm.sendCommand('QUEUE_REORDER', { itemIds: ids });
-                          }}
-                        >
-                          <ArrowUp size={16} aria-hidden="true" />
-                        </button>
-                        <button type="button" disabled={Boolean(pm.busyAction)} aria-label={`Xóa ${item.title} khỏi hàng chờ`} onClick={() => pm.sendCommand('QUEUE_REMOVE', { itemId: item.id })}>
-                          <Trash2 size={16} aria-hidden="true" />
-                        </button>
-                      </>
-                    )}
-                  </AnimatedListItem>
-                ))}
-              </AnimatedList>
-            ) : (
-              <p className="pm-rail__note">Chưa có bài trong hàng chờ. Khi tìm thấy bài muốn nghe sau, chọn “Hàng chờ”.</p>
-            )}
-
-            {session?.queue?.length > 0 ? (
-              <p className="pm-rail__note pm-queue-card__auto">
-                Hết bài sẽ tự phát bài kế tiếp trong hàng chờ — không cần bấm “Bài tiếp theo”.
-              </p>
-            ) : autoplayEnabled ? (
-              <p className="pm-rail__note pm-queue-card__auto">
-                Đang bật <strong>Tự phát gợi ý</strong> — hết bài sẽ tự chạy video gợi ý của YouTube mà không cần thêm vào danh sách phát.
-              </p>
-            ) : null}
-
-            <div className="pm-queue-card__actions">
-              <Button size="sm" variant="secondary" disabled={!canControl || !session?.video || Boolean(pm.busyAction)} onClick={() => pm.sendCommand('NEXT')}>
-                <SkipForward size={15} aria-hidden="true" /> Bài tiếp theo
-              </Button>
-              {canControl && session?.queue?.length > 0 && (
-                <Button size="sm" variant="secondary" disabled={Boolean(pm.busyAction)} onClick={() => pm.sendCommand('QUEUE_CLEAR')}>
-                  Xóa hàng chờ
-                </Button>
-              )}
+            <div
+              className="pm-tab-pane"
+              hidden={!showPlaylistsPane}
+              aria-hidden={!showPlaylistsPane}
+              inert={!showPlaylistsPane ? '' : undefined}
+            >
+              <PlaylistPanel embedded canPlay={canControl} canQueue={canQueue} />
             </div>
           </Card>
-          <div className="pm-view" hidden={!showListen} aria-hidden={!showListen} inert={!showListen ? '' : undefined}>
-            <PlaylistPanel canPlay={canControl} canQueue={canQueue} />
-          </div>
         </div>
 
-        <aside className="pm-rail pm-view" hidden={!showChat} aria-hidden={!showChat} inert={!showChat ? '' : undefined}>
-          <ListeningRoom />
-          <ListeningStats />
-          <OfficeMarket />
-          <ChatPanel userId={user?.id} visible={showChat} />
+        <aside
+          className="pm-rail pm-view"
+          hidden={!showCommunityCol}
+          aria-hidden={!showCommunityCol}
+          inert={!showCommunityCol ? '' : undefined}
+        >
+          <Card className="pm-community" aria-label="Cộng đồng phòng nghe">
+            <div className="pm-card-tabs">
+              <SegmentedControl
+                ariaLabel="Cộng đồng"
+                value={communityTab}
+                onChange={setCommunityTab}
+                options={[
+                  {
+                    key: 'chat',
+                    label: pm.chat.unread ? `Chat (${pm.chat.unread > 9 ? '9+' : pm.chat.unread})` : 'Chat',
+                  },
+                  { key: 'room', label: roomPeople > 0 ? `Phòng (${roomPeople})` : 'Phòng' },
+                  { key: 'rank', label: 'Xếp hạng' },
+                ]}
+              />
+            </div>
+
+            <div
+              className="pm-community__pane pm-community__pane--chat"
+              hidden={!showChatPane}
+              aria-hidden={!showChatPane}
+              inert={!showChatPane ? '' : undefined}
+            >
+              <ChatPanel embedded userId={user?.id} visible={showChatPane} />
+            </div>
+
+            <div
+              className="pm-community__pane pm-community__pane--scroll"
+              hidden={!showRoomPane}
+              aria-hidden={!showRoomPane}
+              inert={!showRoomPane ? '' : undefined}
+            >
+              <ListeningRoom embedded />
+            </div>
+
+            <div
+              className="pm-community__pane pm-community__pane--scroll"
+              hidden={!showRankPane}
+              aria-hidden={!showRankPane}
+              inert={!showRankPane ? '' : undefined}
+            >
+              <ListeningStats embedded economy={economy} visible={showRankPane} />
+            </div>
+          </Card>
         </aside>
       </div>
 
@@ -1201,6 +1294,12 @@ export default function PrivateMedia() {
         canControl={canControl}
         onCommand={(action, payload) => pm.sendCommand(action, payload)}
         themeMode={miniTheme}
+      />
+
+      <OfficeMarket
+        open={marketOpen}
+        onClose={() => setMarketOpen(false)}
+        economy={economy}
       />
 
       <AnimatedModal
