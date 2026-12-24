@@ -82,6 +82,13 @@ export const privateMediaApi = {
     return res.data;
   },
 
+  async getRelatedYouTube({ videoId, limit = 6 } = {}) {
+    const res = await api.get(`${BASE}/youtube/related`, {
+      params: { ...(videoId ? { videoId } : {}), limit },
+    });
+    return res.data;
+  },
+
   /** Recently loaded videos — works without a YouTube API key. */
   async getRecent(limit = 12) {
     const res = await api.get(`${BASE}/recent`, { params: { limit } });

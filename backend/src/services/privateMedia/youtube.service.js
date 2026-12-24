@@ -14,10 +14,12 @@
 const env = require('../../config/env');
 
 const SEARCH_CACHE_TTL_MS = 60_000;
+const RELATED_CACHE_TTL_MS = 10 * 60_000;
 const REQUEST_TIMEOUT_MS = 7000;
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
 
 const searchCache = new Map();
+const relatedCache = new Map();
 
 class YouTubeUnavailableError extends Error {
   constructor(code, message, status = 503) {
@@ -243,10 +245,201 @@ async function search({ query, limit = 12 }) {
   return value;
 }
 
+function normalizeTitleForDedup(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\b(official|music|video|mv|lyrics?|lyric|audio|live|full|hd|4k|vietsub|karaoke|remix|cover|remastered|ft|feat)\b/gi, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function cleanQueryText(value) {
+  return String(value || '')
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\b(official|music|video|mv|lyrics?|lyric|audio|full\s*hd|hd|4k|vietsub|m\/v)\b/gi, ' ')
+    .replace(/[|•·–—]+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s'-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Build a YouTube Data API v3 search query for "Up Next" suggestions.
+ * YouTube removed `relatedToVideoId` in Aug 2023, so we derive targeted
+ * queries from the video's snippet/tags/channel instead of scraping.
+ */
+function buildRelatedQuery({ title, channelTitle, tags = [], categoryId = null } = {}) {
+  const cleanedTitle = cleanQueryText(title);
+  const cleanedChannel = cleanQueryText(channelTitle).replace(/\s*-\s*topic$/i, '').trim();
+  const isMusic = String(categoryId || '') === '10';
+
+  if (isMusic) {
+    // Prefer artist/channel + a short topic hint rather than the exact song title
+    // so results aren't dominated by re-uploads of the same track.
+    const artistPart = cleanedTitle.includes('-')
+      ? cleanedTitle.split('-')[0].trim()
+      : cleanedChannel;
+    const base = artistPart && artistPart.length >= 2 ? artistPart : cleanedChannel;
+    if (base) {
+      const hint = tags
+        .map(cleanQueryText)
+        .find((tag) => tag.length >= 3 && tag.length <= 40 && !tag.toLowerCase().includes(base.toLowerCase()));
+      return (hint ? `${base} ${hint}` : base).trim().slice(0, 100);
+    }
+  }
+
+  const goodTags = (Array.isArray(tags) ? tags : [])
+    .map(cleanQueryText)
+    .filter((tag) => tag.length >= 3 && tag.length <= 40)
+    .slice(0, 2);
+
+  if (cleanedChannel && goodTags.length) {
+    return `${cleanedChannel} ${goodTags[0]}`.trim().slice(0, 100);
+  }
+
+  const words = cleanedTitle.split(' ').filter((word) => word.length >= 2).slice(0, 5);
+  if (cleanedChannel && words.length) {
+    return `${cleanedChannel} ${words.slice(0, 3).join(' ')}`.trim().slice(0, 100);
+  }
+  return (words.join(' ') || cleanedChannel || cleanedTitle).slice(0, 100);
+}
+
+/**
+ * Fetch suggested/related embeddable videos via the official Data API v3.
+ * Results are cached per source videoId so the UI preview and auto-advance
+ * share one quota charge.
+ */
+async function getRelatedVideos({ videoId, title = null, channelTitle = null, excludeIds = [], limit = 8 } = {}) {
+  const id = parseVideoId(videoId);
+  if (!id) {
+    return { videoId: null, items: [], available: hasApiKey(), reason: 'INVALID_VIDEO' };
+  }
+  if (!hasApiKey()) {
+    return { videoId: id, items: [], available: false, reason: 'YOUTUBE_API_KEY_MISSING' };
+  }
+
+  const max = Math.min(Math.max(Number(limit) || 8, 1), 20);
+  const excluded = new Set([id, ...(Array.isArray(excludeIds) ? excludeIds : []).map((v) => String(v || '').trim()).filter(Boolean)]);
+
+  let cached = relatedCache.get(id);
+  if (!cached || Date.now() - cached.at >= RELATED_CACHE_TTL_MS) {
+    let meta = { title, channelTitle, tags: [], categoryId: null };
+    try {
+      const metaUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+      metaUrl.searchParams.set('part', 'snippet');
+      metaUrl.searchParams.set('id', id);
+      metaUrl.searchParams.set('key', apiKey());
+      const metaData = await fetchJson(metaUrl.toString());
+      const snippet = metaData.items?.[0]?.snippet;
+      if (snippet) {
+        meta = {
+          title: decodeHtmlEntities(snippet.title)?.trim() || title,
+          channelTitle: decodeHtmlEntities(snippet.channelTitle)?.trim() || channelTitle,
+          tags: Array.isArray(snippet.tags) ? snippet.tags : [],
+          categoryId: snippet.categoryId || null,
+        };
+      }
+    } catch {
+      // Fall back to whatever title/channel the session already holds.
+    }
+
+    const q = buildRelatedQuery(meta);
+    if (!q) {
+      return { videoId: id, items: [], available: true, reason: 'NO_QUERY' };
+    }
+
+    const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+    searchUrl.searchParams.set('part', 'snippet');
+    searchUrl.searchParams.set('type', 'video');
+    searchUrl.searchParams.set('videoEmbeddable', 'true');
+    searchUrl.searchParams.set('maxResults', '25');
+    searchUrl.searchParams.set('q', q);
+    if (String(meta.categoryId || '') === '10') {
+      searchUrl.searchParams.set('videoCategoryId', '10');
+    }
+    searchUrl.searchParams.set('key', apiKey());
+
+    const searchData = await fetchJson(searchUrl.toString());
+    const rawItems = Array.isArray(searchData.items) ? searchData.items : [];
+    const candidateIds = rawItems.map((item) => item.id?.videoId).filter((cid) => cid && cid !== id);
+
+    const details = new Map();
+    if (candidateIds.length) {
+      try {
+        const detailUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+        detailUrl.searchParams.set('part', 'contentDetails,status,snippet');
+        detailUrl.searchParams.set('id', [...new Set(candidateIds)].slice(0, 50).join(','));
+        detailUrl.searchParams.set('key', apiKey());
+        const detailData = await fetchJson(detailUrl.toString());
+        (detailData.items || []).forEach((item) => details.set(item.id, item));
+      } catch {
+        // If the detail lookup fails, we still return the embeddable search hits.
+      }
+    }
+
+    const sourceDedup = normalizeTitleForDedup(meta.title);
+    const seenDedup = new Set(sourceDedup ? [sourceDedup] : []);
+    const seenIds = new Set([id]);
+    const pool = [];
+    const shortPool = [];
+
+    for (const entry of rawItems) {
+      const cid = entry.id?.videoId;
+      if (!cid || seenIds.has(cid)) continue;
+      seenIds.add(cid);
+
+      const detail = details.get(cid);
+      if (detail) {
+        if (detail.status?.privacyStatus && detail.status.privacyStatus !== 'public') continue;
+        if (detail.status?.embeddable === false) continue;
+      }
+
+      const itemTitle = decodeHtmlEntities(detail?.snippet?.title || entry.snippet?.title)?.trim() || null;
+      const dedupKey = normalizeTitleForDedup(itemTitle);
+      if (dedupKey && seenDedup.has(dedupKey)) continue;
+      if (dedupKey) seenDedup.add(dedupKey);
+
+      const durationSeconds = parseIsoDuration(detail?.contentDetails?.duration) ?? null;
+      const candidate = {
+        videoId: cid,
+        title: itemTitle,
+        channelTitle: decodeHtmlEntities(detail?.snippet?.channelTitle || entry.snippet?.channelTitle)?.trim() || null,
+        thumbnailUrl: entry.snippet?.thumbnails?.medium?.url || `https://i.ytimg.com/vi/${cid}/hqdefault.jpg`,
+        durationSeconds,
+        source: 'related',
+      };
+
+      // Prefer regular-length videos over Shorts when building Up Next.
+      if (durationSeconds && durationSeconds < 60) shortPool.push(candidate);
+      else pool.push(candidate);
+    }
+
+    const items = pool.length >= 3 ? pool : [...pool, ...shortPool];
+    cached = { at: Date.now(), videoId: id, query: q, items };
+    relatedCache.set(id, cached);
+    if (relatedCache.size > 60) {
+      const oldest = [...relatedCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+      if (oldest) relatedCache.delete(oldest[0]);
+    }
+  }
+
+  const filtered = cached.items.filter((item) => !excluded.has(item.videoId)).slice(0, max);
+  return {
+    videoId: id,
+    query: cached.query,
+    items: filtered,
+    available: true,
+    reason: null,
+  };
+}
+
 function capabilities() {
   return {
     search: hasApiKey(),
     resolve: true,
+    related: hasApiKey(),
     // Never leak the key itself — only whether it is configured.
     reason: hasApiKey() ? null : 'YOUTUBE_API_KEY_MISSING',
   };
@@ -365,8 +558,11 @@ module.exports = {
   parseVideoId,
   parseIsoDuration,
   decodeHtmlEntities,
+  normalizeTitleForDedup,
+  buildRelatedQuery,
   resolveVideo,
   search,
+  getRelatedVideos,
   capabilities,
   parsePlaylistId,
   fetchPlaylist,

@@ -24,6 +24,7 @@ const ACTIONS = Object.freeze(Object.fromEntries([
   'LOAD_VIDEO', 'QUEUE_ADD', 'QUEUE_REMOVE', 'QUEUE_REORDER', 'QUEUE_CLEAR',
   'PLAY', 'PAUSE', 'TOGGLE_PLAY_PAUSE', 'STOP', 'NEXT', 'PREVIOUS', 'SEEK',
   'PLAYLIST_PLAY', 'PLAYLIST_SHUFFLE', 'PLAYLIST_STOP', 'PLAYLIST_QUEUE',
+  'SET_AUTOPLAY',
 ].map((x) => [x, x])));
 const ACTION_LIST = Object.values(ACTIONS);
 class PrivateMediaCommandError extends Error {
@@ -78,6 +79,7 @@ function serializeSession(s) {
     serverReferenceTime: s.referenceTime, serverNow: Date.now(),
     queue: (s.queue || []).filter((q) => q.status === 'QUEUED').map(({ addedBy, ...q }, i) => ({ ...q, source: q.source || 'manual', position: i + 1 })),
     playlist: playlistSummary(s),
+    autoplayEnabled: Boolean(s.autoplayEnabled),
     playerOnline: Boolean(s.playerOnline), controllerUserId: s.controllerUserId,
     participantCount: require('./realtime.service').playerCount(s.sessionKey),
     lastFailure: s.lastFailure || null, updatedAt: s.updatedAt,
@@ -246,7 +248,66 @@ function nextPlaylistEntry(s) {
   }
   return null;
 }
-function advance(s, failed = false) {
+function hasUpcomingTrack(s) {
+  if ((s.queue || []).some((q) => q.status === 'QUEUED')) return true;
+  const order = Array.isArray(s.playlistOrder) ? s.playlistOrder : [];
+  const cursor = Math.max(0, Number(s.playlistCursor) || 0);
+  if (order.slice(cursor).some((entry) => entry && !entry.skipped)) return true;
+  if (s.playlistRepeat === 'all' && order.length) return true;
+  return false;
+}
+function autoplayExcludeIds(s) {
+  const ids = new Set();
+  if (s.currentVideoId) ids.add(String(s.currentVideoId));
+  for (const entry of (Array.isArray(s.playlistHistory) ? s.playlistHistory : [])) {
+    if (entry?.videoId) ids.add(String(entry.videoId));
+  }
+  for (const entry of (Array.isArray(s.queue) ? s.queue : [])) {
+    if (entry?.videoId && (entry.status === 'QUEUED' || entry.status === 'FAILED')) ids.add(String(entry.videoId));
+  }
+  return [...ids];
+}
+async function resolveAutoplayCandidate(snapshot) {
+  if (!snapshot?.videoId) return null;
+  try {
+    const youtubeService = require('./youtube.service');
+    if (!youtubeService.hasApiKey()) return null;
+    const data = await youtubeService.getRelatedVideos({
+      videoId: snapshot.videoId,
+      title: snapshot.title,
+      channelTitle: snapshot.channelTitle,
+      excludeIds: snapshot.excludeIds || [],
+      limit: 6,
+    });
+    const first = (data?.items || []).find((item) => item?.videoId && !(snapshot.excludeIds || []).includes(item.videoId));
+    if (!first) return null;
+    return {
+      ...video(first),
+      id: crypto.randomUUID(),
+      source: 'autoplay',
+    };
+  } catch {
+    return null;
+  }
+}
+/** Additive schema guard for deployments where migrations have not run yet. */
+async function ensureAutoplayColumn(sequelize) {
+  try {
+    const queryInterface = sequelize.getQueryInterface();
+    const table = await queryInterface.describeTable('private_media_sessions').catch(() => null);
+    if (table && !table.autoplay_enabled) {
+      const { DataTypes } = require('sequelize');
+      await queryInterface.addColumn('private_media_sessions', 'autoplay_enabled', {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false,
+      });
+    }
+  } catch (err) {
+    console.warn('[PrivateMedia] Autoplay column check warning (non-fatal):', err.message);
+  }
+}
+function advance(s, failed = false, suggestedVideo = null) {
   if (failed) s.queue = (s.queue || []).map((q) => q.id === s.currentQueueItemId ? { ...q, status: 'FAILED' } : q);
   // 1. Manual queue wins — this is what makes "add to queue" feel immediate.
   const nextManual = (s.queue || []).find((q) => q.status === 'QUEUED');
@@ -264,7 +325,14 @@ function advance(s, failed = false) {
     const entry = nextPlaylistEntry(s);
     if (entry) { setCurrent(s, entry); return true; }
   }
-  // 4. Nothing left.
+  // 4. YouTube-style autoplay: play the next suggested video directly without
+  //    inserting it into the queue or any playlist.
+  if (s.autoplayEnabled && suggestedVideo?.videoId) {
+    clearPlaylist(s);
+    setCurrent(s, { ...suggestedVideo, id: suggestedVideo.id || crypto.randomUUID(), source: 'autoplay' });
+    return true;
+  }
+  // 5. Nothing left.
   clearPlaylist(s);
   setCurrent(s, null);
   return false;
@@ -342,6 +410,10 @@ function transition(s, action, payload, actorUserId, room, context = {}) {
     clearPlaylist(s);
     return;
   }
+  if (action === 'SET_AUTOPLAY') {
+    s.autoplayEnabled = Boolean(payload.enabled);
+    return;
+  }
   if (!s.currentVideoId) fail('NO_ACTIVE_MEDIA_SESSION', 'Chưa có video nào đang phát', 409);
   switch (action) {
     case 'PLAY': s.status = 'PLAYING'; break;
@@ -349,7 +421,7 @@ function transition(s, action, payload, actorUserId, room, context = {}) {
     case 'TOGGLE_PLAY_PAUSE': s.status = s.status === 'PLAYING' ? 'PAUSED' : 'PLAYING'; break;
     case 'STOP': s.status = 'STOPPED'; s.currentTime = 0; break;
     case 'SEEK': s.currentTime = number(payload.position, 0, Number(s.durationSeconds) || 86400); break;
-    case 'NEXT': s.lastFailure = null; advance(s); break;
+    case 'NEXT': s.lastFailure = null; advance(s, false, context.suggestedVideo || null); break;
     case 'PREVIOUS': {
       const history = Array.isArray(s.playlistHistory) ? s.playlistHistory : [];
       const previous = history[history.length - 1];
@@ -385,12 +457,25 @@ async function issueCommand({ commandId, action, source = 'WEB', actorUserId, pa
   const key = String(commandId || '').trim();
   if (!key || key.length > 64) fail('MISSING_COMMAND_ID', 'Mã lệnh không hợp lệ');
   // Explicit whitelist: output preferences never enter the journal or broadcasts.
-  const safe = Object.fromEntries(['videoId', 'title', 'channelTitle', 'thumbnailUrl', 'durationSeconds', 'queue', 'position', 'itemId', 'itemIds', 'playlistId', 'mode', 'startItemId', 'repeat'].filter((k) => payload[k] !== undefined).map((k) => [k, payload[k]]));
+  const safe = Object.fromEntries(['videoId', 'title', 'channelTitle', 'thumbnailUrl', 'durationSeconds', 'queue', 'position', 'itemId', 'itemIds', 'playlistId', 'mode', 'startItemId', 'repeat', 'enabled'].filter((k) => payload[k] !== undefined).map((k) => [k, payload[k]]));
   if (safe.queue) {
     if (!Array.isArray(safe.queue)) fail('INVALID_QUEUE', 'Hàng chờ không hợp lệ');
     safe.queue = safe.queue.map(video);
   }
   const context = ['PLAYLIST_PLAY', 'PLAYLIST_SHUFFLE', 'PLAYLIST_QUEUE'].includes(action) ? await loadPlaylistContext(safe) : {};
+  // Pre-fetch the next suggested video outside the DB lock when NEXT would
+  // otherwise run out of queue and playlist items.
+  if (action === 'NEXT') {
+    const snap = await getSession(actorUserId, room);
+    if (snap?.autoplayEnabled && snap.currentVideoId && !hasUpcomingTrack(snap)) {
+      context.suggestedVideo = await resolveAutoplayCandidate({
+        videoId: snap.currentVideoId,
+        title: snap.title,
+        channelTitle: snap.channelTitle,
+        excludeIds: autoplayExcludeIds(snap),
+      });
+    }
+  }
   const result = await transaction(async (t) => {
     const s = await getSession(actorUserId, room, t);
     const existing = await Command.findOne({ where: { commandId: key }, transaction: t, lock: t.LOCK.UPDATE });
@@ -466,19 +551,13 @@ async function syncPlayerProgress(payload, userId, room) {
  */
 async function autoAdvance({ userId, room, currentQueueItemId, errorCode, eventId } = {}) {
   if (!access.hasPermission(await access.getEntitlement(userId), 'view')) fail('NOT_FOUND', 'Not found', 404);
-  const result = await transaction(async (t) => {
-    const s = await getSession(userId, room, t);
-    if (!currentQueueItemId || currentQueueItemId !== s.currentQueueItemId || !s.currentVideoId) return { advanced: false, stale: true, state: serializeSession(s) };
-    const failed = ['2', '5', '100', '101', '150', '153'].includes(String(errorCode));
-    const duration = Number(s.durationSeconds) || 0;
-    const at = position(s);
-    const impossible = !failed && duration > 30 && at < 1;
-    if (impossible) return { advanced: false, premature: true, reason: 'NOT_STARTED', state: serializeSession(s) };
-    const previousId = s.currentQueueItemId;
+  const youtubeService = require('./youtube.service');
+
+  const commitAdvance = async (t, s, { failed, previousId, at, duration, suggestedVideo = null }) => {
     const previousRevision = Number(s.revision) || 0;
     if (!failed) s.lastFailure = null;
     if (failed) s.lastFailure = { itemId: previousId, at: new Date().toISOString(), message: 'Không thể phát bài này, đã chuyển sang bài tiếp theo.' };
-    const advanced = advance(s, failed);
+    const advanced = advance(s, failed, suggestedVideo);
     s.referenceTime = new Date(); s.revision++;
     await s.save({ transaction: t });
     await audit.record({
@@ -488,6 +567,7 @@ async function autoAdvance({ userId, room, currentQueueItemId, errorCode, eventI
       transaction: t,
       metadata: {
         sessionId: s.id, sessionKey: s.sessionKey, previousId, failed, advanced,
+        autoplay: Boolean(suggestedVideo && s.currentVideoId === suggestedVideo.videoId),
         eventId: eventId ? String(eventId).slice(0, 64) : null,
         fromRevision: previousRevision, toRevision: Number(s.revision),
         positionAtEnd: Math.round(at), durationSeconds: duration || null,
@@ -495,7 +575,57 @@ async function autoAdvance({ userId, room, currentQueueItemId, errorCode, eventI
       },
     });
     return { advanced, state: serializeSession(s) };
+  };
+
+  let result = await transaction(async (t) => {
+    const s = await getSession(userId, room, t);
+    if (!currentQueueItemId || currentQueueItemId !== s.currentQueueItemId || !s.currentVideoId) return { advanced: false, stale: true, state: serializeSession(s) };
+    const failed = ['2', '5', '100', '101', '150', '153'].includes(String(errorCode));
+    const duration = Number(s.durationSeconds) || 0;
+    const at = position(s);
+    const impossible = !failed && duration > 30 && at < 1;
+    if (impossible) return { advanced: false, premature: true, reason: 'NOT_STARTED', state: serializeSession(s) };
+    const previousId = s.currentQueueItemId;
+
+    // If queue & playlist are empty and YouTube-style autoplay is on, resolve
+    // the next suggested video outside the transaction lock.
+    if (!hasUpcomingTrack(s) && s.autoplayEnabled && youtubeService.hasApiKey()) {
+      return {
+        pendingAutoplay: {
+          expectedRevision: Number(s.revision),
+          previousId,
+          failed,
+          at,
+          duration,
+          videoId: s.currentVideoId,
+          title: s.title,
+          channelTitle: s.channelTitle,
+          excludeIds: autoplayExcludeIds(s),
+        },
+      };
+    }
+
+    return commitAdvance(t, s, { failed, previousId, at, duration });
   });
+
+  if (result.pendingAutoplay) {
+    const pending = result.pendingAutoplay;
+    const suggestedVideo = await resolveAutoplayCandidate(pending);
+    result = await transaction(async (t) => {
+      const s = await getSession(userId, room, t);
+      if (Number(s.revision) !== pending.expectedRevision || s.currentQueueItemId !== pending.previousId || !s.currentVideoId) {
+        return { advanced: false, stale: true, state: serializeSession(s) };
+      }
+      return commitAdvance(t, s, {
+        failed: pending.failed,
+        previousId: pending.previousId,
+        at: pending.at,
+        duration: pending.duration,
+        suggestedVideo: s.autoplayEnabled ? suggestedVideo : null,
+      });
+    });
+  }
+
   // Bookmark outside the transaction: one write, never inside the session lock.
   if (result.state?.playlist?.currentItemId && result.state?.video) {
     await require('./playlist.service').recordProgress({
@@ -545,9 +675,9 @@ async function syncActiveCycle({ playlistId, addedItems = [], removedItemIds = [
 module.exports = {
   ACTIONS, ACTION_LIST, PrivateMediaCommandError, DEFAULT_SESSION_KEY, SHARED_ROOM_KEY,
   normalizeRoom, sessionKeyFor, getSession, getSessionById, getSessionState, serializeSession,
-  getChatAnchorSession, resetChatAnchorCache,
+  getChatAnchorSession, resetChatAnchorCache, ensureAutoplayColumn,
   issueCommand, acknowledgeCommand, setPlayerPresence, syncPlayerProgress, autoAdvance,
   recentCommands, recentVideos, normalizeVideoId, syncActiveCycle,
   // exported for tests
-  buildCycle, advance,
+  buildCycle, advance, hasUpcomingTrack, autoplayExcludeIds,
 };

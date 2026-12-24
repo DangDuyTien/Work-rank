@@ -136,6 +136,34 @@ async function resolveYouTube(req, res) {
   }
 }
 
+/** GET /api/private-media/youtube/related?videoId=&limit= */
+async function relatedYouTube(req, res) {
+  try {
+    const room = roomOf(req);
+    const sessionRow = await sessionService.getSession(req.user.id, room);
+    const videoId = req.query.videoId || sessionRow?.currentVideoId;
+    const isCurrent = videoId && videoId === sessionRow?.currentVideoId;
+    const rawExclude = String(req.query.exclude || '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const excludeIds = [...new Set([
+      ...rawExclude,
+      ...sessionService.autoplayExcludeIds(sessionRow),
+    ])];
+    const data = await youtubeService.getRelatedVideos({
+      videoId,
+      title: isCurrent ? sessionRow.title : (req.query.title || null),
+      channelTitle: isCurrent ? sessionRow.channelTitle : (req.query.channelTitle || null),
+      excludeIds,
+      limit: req.query.limit || 6,
+    });
+    return res.status(200).json(data);
+  } catch (error) {
+    return fail(res, error);
+  }
+}
+
 /** GET /api/private-media/grants — owner only. */
 async function listGrants(req, res) {
   try {
@@ -659,6 +687,7 @@ module.exports = {
   issueCommand,
   searchYouTube,
   resolveYouTube,
+  relatedYouTube,
   listGrants,
   createGrant,
   revokeGrant,

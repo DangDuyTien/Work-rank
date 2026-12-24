@@ -95,6 +95,7 @@ const AUDIT_LABEL = {
   PLAYLIST_CREATE: 'Tạo danh sách phát',
   PLAYLIST_DELETE: 'Xóa danh sách phát',
   PLAYLIST_IMPORT: 'Nhập playlist',
+  SET_AUTOPLAY: 'Tự phát gợi ý',
 };
 
 /**
@@ -142,31 +143,6 @@ function TransportBar({ canControl, activationNeeded, onActivate }) {
   );
 }
 
-// House artwork, not provider cover art. Static vector ink and paper, no requests or animation.
-function RecordSleeve() {
-  return (
-    <div className="pm-sleeve" aria-hidden="true">
-      <div className="pm-sleeve__record" />
-      <svg className="pm-sleeve__jacket" viewBox="0 0 200 200" focusable="false">
-        <rect className="pm-print-paper" width="200" height="200" />
-        <path className="pm-print-rule" d="M13 31.5h174M13 171h174" fill="none" />
-        <g fill="currentColor" fontFamily="monospace" fontWeight="700">
-          <text x="14" y="22" fontSize="9" letterSpacing="1.25">WORKRANK</text>
-          <text x="186" y="22" fontSize="8" textAnchor="end">A / 01</text>
-          <text x="14" y="187" fontSize="7" letterSpacing="1.35">LISTENING ROOM</text>
-        </g>
-        <g transform="translate(100 103) rotate(-29)" fill="none" stroke="currentColor" strokeWidth="1.8">
-          {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((line) => (
-            <ellipse key={line} cx={(line - 5.5) * 3} cy="0" rx={22 + line * 3} ry="57" />
-          ))}
-          <path d="M-74 0h148M0-69v138" strokeWidth=".7" strokeDasharray="2 3" />
-        </g>
-        <g fill="currentColor"><path d="M164 179h2v10h-2zm4 0h1v10h-1zm3 0h3v10h-3zm5 0h1v10h-1zm3 0h2v10h-2zm4 0h3v10h-3z" /></g>
-      </svg>
-    </div>
-  );
-}
-
 export default function PrivateMedia() {
   const { user } = useAuth();
   const pm = usePrivateMedia();
@@ -179,7 +155,10 @@ export default function PrivateMedia() {
   const showChat = !compact || mobileView === 'chat';
   const queuedCount = session?.queue?.length || 0;
   const nextTrack = session?.queue?.[0] || session?.playlist?.next;
-  const roomPeople = pm.room?.participants?.length || 0;
+  const autoplayEnabled = Boolean(session?.autoplayEnabled);
+  const relatedAvailable = status ? Boolean(status.youtube?.related ?? status.youtube?.search) : true;
+  const [suggestedNext, setSuggestedNext] = useState(null);
+  const [suggestedLoading, setSuggestedLoading] = useState(false);
 
   // ── Search / paste link ──────────────────────────────────────────────────
   const [query, setQuery] = useState('');
@@ -192,6 +171,36 @@ export default function PrivateMedia() {
   const currentVideoId = session?.video?.videoId || null;
   const canControl = permissions.control;
   const canQueue = permissions.queue;
+
+  // Prefetch the next YouTube-suggested video only when autoplay is on and no
+  // queue/playlist track is waiting — keeps API quota usage minimal and makes
+  // the backend advance instantaneously from the shared cache.
+  useEffect(() => {
+    if (!autoplayEnabled || !currentVideoId || nextTrack || !relatedAvailable) {
+      setSuggestedNext(null);
+      setSuggestedLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setSuggestedLoading(true);
+    privateMediaApi.getRelatedYouTube({ videoId: currentVideoId, limit: 3 })
+      .then((data) => {
+        if (!active) return;
+        setSuggestedNext(data?.items?.[0] || null);
+      })
+      .catch(() => {
+        if (active) setSuggestedNext(null);
+      })
+      .finally(() => {
+        if (active) setSuggestedLoading(false);
+      });
+    return () => { active = false; };
+  }, [autoplayEnabled, currentVideoId, nextTrack, relatedAvailable, pm.roomMode]);
+
+  const toggleAutoplay = useCallback(() => {
+    if (!canControl || !relatedAvailable) return;
+    pm.sendCommand('SET_AUTOPLAY', { enabled: !autoplayEnabled }, { busyKey: 'SET_AUTOPLAY' });
+  }, [autoplayEnabled, canControl, pm, relatedAvailable]);
 
   const loadRecent = useCallback(async () => {
     try {
@@ -559,60 +568,95 @@ export default function PrivateMedia() {
       {miniNote && <div className="pm-inline-notice"><Notice type="info" icon={PictureInPicture2}>{miniNote}</Notice></div>}
       {pm.error && <div className="pm-inline-notice"><Notice type="error" icon={X}>{pm.error}</Notice></div>}
 
-      <Card className="pm-now pm-deck" aria-label="Bài đang nghe">
-        <div className="pm-deck__top">
-          <div className="pm-deck__brand"><Radio size={16} aria-hidden="true" /> <span>WORKRANK <b>/</b> STEREO</span></div>
-          <div className="pm-now__room">
-            <SegmentedControl
-              ariaLabel="Chế độ nghe" value={pm.roomMode} onChange={pm.setRoomMode}
-              options={[{ key: 'private', label: 'Nghe riêng' }, { key: 'shared', label: 'Nghe chung' }]}
-            />
-          </div>
-        </div>
-
-        <div className="pm-deck__body">
-          <RecordSleeve />
-          <div className="pm-deck__track">
-            <div className="pm-now__meta">
-              <span className="pm-now__eyebrow">
-                <span className={`pm-now__dot${session?.status === 'PLAYING' ? ' is-live' : ''}`} aria-hidden="true" />
-                {pm.roomMode === 'shared' ? 'Bài của phòng' : 'Bài của bạn'}
-              </span>
-              <h2 title={session?.video?.title || ''}>{session?.video?.title || 'Chọn bài đầu tiên'}</h2>
-              <p>{session?.video ? (session.video.channelTitle || 'YouTube') : 'Tìm một bài hoặc chọn từ danh sách phát để bắt đầu.'}</p>
+      <div className="pm-layout">
+        <div className="pm-main">
+          {/* Compact, neutral audio-only player (keeps discreet colors). */}
+          <Card className="pm-now" aria-label="Bài đang nghe">
+            <div className="pm-now__room">
+              <SegmentedControl
+                ariaLabel="Chế độ nghe"
+                value={pm.roomMode}
+                onChange={pm.setRoomMode}
+                options={[{ key: 'private', label: 'Nghe riêng' }, { key: 'shared', label: 'Nghe chung' }]}
+              />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoplayEnabled}
+                className={`pm-autoplay-toggle${autoplayEnabled ? ' is-on' : ''}`}
+                disabled={!canControl || !relatedAvailable || pm.busyAction === 'SET_AUTOPLAY'}
+                onClick={toggleAutoplay}
+                title={relatedAvailable
+                  ? 'Tự động phát video gợi ý của YouTube khi hết hàng chờ (không cần thêm vào danh sách phát)'
+                  : 'Cần cấu hình YOUTUBE_API_KEY trên máy chủ để lấy video gợi ý'}
+              >
+                <span className="pm-autoplay-toggle__track" aria-hidden="true">
+                  <span className="pm-autoplay-toggle__thumb" />
+                </span>
+                <span>Tự phát gợi ý</span>
+              </button>
             </div>
-          </div>
-          <div className="pm-deck__transport">
+
+            <div className="pm-now__head">
+              <div className="pm-now__art" aria-hidden="true">
+                <Radio size={20} />
+              </div>
+              <div className="pm-now__meta">
+                <span className="pm-now__eyebrow">
+                  <span className={`pm-now__dot${session?.status === 'PLAYING' ? ' is-live' : ''}`} aria-hidden="true" />
+                  {pm.roomMode === 'shared' ? 'Phòng nghe chung' : 'Chỉ phát âm thanh'}
+                </span>
+                <h2 title={session?.video?.title || ''}>
+                  {session?.video?.title || 'Chưa có video nào đang phát'}
+                </h2>
+                <p>
+                  {session?.video
+                    ? (session.video.channelTitle || 'YouTube')
+                    : 'Chọn video từ ô tìm kiếm, danh sách phát hoặc hàng chờ bên dưới.'}
+                </p>
+              </div>
+              <span className="pm-now__state">
+                {session?.video
+                  ? (session.status === 'PLAYING' ? 'Đang phát' : session.status === 'PAUSED' ? 'Tạm dừng' : 'Đã dừng')
+                  : 'Chưa có video'}
+              </span>
+            </div>
+
             <TransportBar
               canControl={canControl}
               activationNeeded={pm.player.activationNeeded}
               onActivate={() => pm.player.activationRef.current?.activate()}
             />
-          </div>
-        </div>
 
-        <div className="pm-deck__footer">
-          <div className="pm-now__up-next"><SkipForward size={15} aria-hidden="true" />
-            <span>Tiếp theo</span><strong>{nextTrack?.title || nextTrack?.videoId || 'Chưa chọn bài tiếp theo'}</strong>
-          </div>
-          <span className="pm-deck__presence">
-            <i aria-hidden="true" />
-            {!pm.socketConnected ? 'Đang kết nối lại…' : pm.roomMode === 'shared' ? `${roomPeople} người trong phòng` : 'Hàng chờ của bạn'}
-          </span>
-        </div>
-        {pm.player.waitingForAdvance && (
-          <p className="pm-now__handoff" role="status"><Loader2 size={13} className="pm-spin" aria-hidden="true" /> Đang chuyển sang bài tiếp theo…</p>
-        )}
-        {pm.player.otherTab && (
-          <p className="pm-now__handoff">Tab này đang tắt tiếng để tránh trùng âm thanh.{' '}
-            <button type="button" className="pm-link" onClick={pm.player.takeOver}>Phát ở tab này</button>
-          </p>
-        )}
-        {pm.player.notice && <p className="pm-search__note" role="status">{pm.player.notice}</p>}
-      </Card>
+            {(nextTrack || autoplayEnabled) && (
+              <div className="pm-now__up-next">
+                <SkipForward size={14} aria-hidden="true" />
+                <span>{nextTrack ? 'Tiếp theo' : 'Gợi ý'}</span>
+                <strong>
+                  {nextTrack
+                    ? (nextTrack.title || nextTrack.videoId)
+                    : suggestedLoading
+                      ? 'Đang tìm video gợi ý…'
+                      : (suggestedNext?.title || suggestedNext?.videoId || 'Tự chuyển video gợi ý khi hết bài')}
+                </strong>
+              </div>
+            )}
 
-      <div className="pm-layout">
-        <div className="pm-main">
+            {pm.player.waitingForAdvance && (
+              <p className="pm-now__handoff" role="status">
+                <Loader2 size={13} className="pm-spin" aria-hidden="true" /> Đang chuyển sang bài tiếp theo…
+              </p>
+            )}
+            {pm.player.otherTab && (
+              <p className="pm-now__handoff">
+                Tab này đang tắt tiếng để tránh trùng âm thanh.
+                {' '}
+                <button type="button" className="pm-link" onClick={pm.player.takeOver}>Phát ở tab này</button>
+              </p>
+            )}
+            {pm.player.notice && <p className="pm-search__note" role="status">{pm.player.notice}</p>}
+          </Card>
+
           {compact && (
             <nav className="pm-mobile-views" aria-label="Khu vực Media">
               <SegmentedControl
@@ -830,11 +874,15 @@ export default function PrivateMedia() {
               <p className="pm-rail__note">Chưa có bài trong hàng chờ. Khi tìm thấy bài muốn nghe sau, chọn “Hàng chờ”.</p>
             )}
 
-            {session?.queue?.length > 0 && (
+            {session?.queue?.length > 0 ? (
               <p className="pm-rail__note pm-queue-card__auto">
                 Hết bài sẽ tự phát bài kế tiếp trong hàng chờ — không cần bấm “Bài tiếp theo”.
               </p>
-            )}
+            ) : autoplayEnabled ? (
+              <p className="pm-rail__note pm-queue-card__auto">
+                Đang bật <strong>Tự phát gợi ý</strong> — hết bài sẽ tự chạy video gợi ý của YouTube mà không cần thêm vào danh sách phát.
+              </p>
+            ) : null}
 
             <div className="pm-queue-card__actions">
               <Button size="sm" variant="secondary" disabled={!canControl || !session?.video || Boolean(pm.busyAction)} onClick={() => pm.sendCommand('NEXT')}>

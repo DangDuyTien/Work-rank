@@ -40,6 +40,11 @@ const PrivateMediaSession = sequelize.define(
     playlistOrder: { type: DataTypes.JSON, allowNull: true, field: 'playlist_order' },
     playlistCursor: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0, field: 'playlist_cursor' },
     playlistHistory: { type: DataTypes.JSON, allowNull: true, field: 'playlist_history' },
+    // ── YouTube-style suggested autoplay ───────────────────────────────────
+    // When enabled and both the manual queue and active playlist are empty,
+    // advancing fetches a related video instead of going idle (never saved to
+    // any playlist or queue).
+    autoplayEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false, field: 'autoplay_enabled' },
   },
   { tableName: 'private_media_sessions', underscored: true, timestamps: true },
 );

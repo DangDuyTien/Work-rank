@@ -46,6 +46,7 @@ router.get('/recent', requirePrivateMedia('view'), asyncHandler(controller.recen
 
 // YouTube lookup (official Data API; link resolution works without a key)
 router.get('/youtube/search', requirePrivateMedia('view'), asyncHandler(controller.searchYouTube));
+router.get('/youtube/related', requirePrivateMedia('view'), asyncHandler(controller.relatedYouTube));
 router.post('/youtube/resolve', requirePrivateMedia('view'), asyncHandler(controller.resolveYouTube));
 
 // ── Playlists (curated catalog + user libraries) ────────────────────────────
