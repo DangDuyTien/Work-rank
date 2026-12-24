@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Flame, Trophy } from 'lucide-react';
+import { Check, Flame, Trophy } from 'lucide-react';
 import DefaultAvatar from '../DefaultAvatar';
 import { FlipList, SegmentedControl, Skeleton, TabTransition } from '../ui';
 import { usePrivateMedia } from '../../context/PrivateMediaContext';
@@ -9,6 +9,7 @@ import { privateMediaApi } from '../../services/privateMediaApi';
 const SCOPE_OPTIONS = [
   { key: 'all', label: 'Tất cả' },
   { key: 'today', label: 'Hôm nay' },
+  { key: 'streak', label: 'Chuỗi' },
 ];
 
 export function formatListenDuration(totalSeconds) {
@@ -22,11 +23,22 @@ export function formatListenDuration(totalSeconds) {
   return `${minutes}p`;
 }
 
+function shortDayVi(day) {
+  const parts = String(day || '').split('-');
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}` : day;
+}
+
+function streakTierClass(days) {
+  if (days >= 7) return ' is-tier-3';
+  if (days >= 3) return ' is-tier-2';
+  return '';
+}
+
 /**
  * CHUỖI NGHE & BẢNG XẾP HẠNG THỜI LƯỢNG
  *
- * Compact, neutral summary showing the caller's daily listening streak
- * (Asia/Ho_Chi_Minh), today/total listening time, and who has listened longest.
+ * Compact, refined streak card (current streak, record, 7-day calendar strip,
+ * daily qualification progress) + 3-scope leaderboard (All / Today / Streak).
  * Follows WorkRank smooth-motion rules: scaleX bar fills, FlipList ranking
  * transitions, TabTransition on scope switch, and explicit socket cleanup.
  */
@@ -80,12 +92,25 @@ export default function ListeningStats() {
     totalSeconds: 0,
     currentStreak: 0,
     longestStreak: 0,
+    activeToday: false,
+    recentDays: [],
     rank: null,
   };
   const leaderboard = data?.leaderboard || [];
-  const metricKey = scope === 'today' ? 'todaySeconds' : 'totalSeconds';
-  const maxSeconds = Math.max(1, leaderboard[0]?.[metricKey] || 0);
   const streakMin = data?.streakMinSeconds || 30;
+  const remainingToday = Math.max(0, streakMin - (me.todaySeconds || 0));
+  const todayProgress = Math.min(1, Math.max(0, (me.todaySeconds || 0) / streakMin));
+  const recentDays = Array.isArray(me.recentDays) ? me.recentDays : [];
+
+  const isStreakScope = scope === 'streak';
+  const metricOf = (entry) => (
+    isStreakScope
+      ? (entry.currentStreak || entry.longestStreak || 0)
+      : scope === 'today'
+        ? (entry.todaySeconds || 0)
+        : (entry.totalSeconds || 0)
+  );
+  const maxMetric = Math.max(1, leaderboard.length ? metricOf(leaderboard[0]) : 0);
 
   return (
     <section className="pm-stats" aria-label="Chuỗi nghe và xếp hạng thời lượng">
@@ -102,23 +127,66 @@ export default function ListeningStats() {
         />
       </header>
 
-      <div className="pm-stats__me" aria-label="Thành tích nghe của bạn">
-        <div
-          className={`pm-stats__tile${me.currentStreak > 0 ? ' is-streak' : ''}`}
-          title={`Kỷ lục: ${me.longestStreak} ngày liên tiếp (nghe tối thiểu ${streakMin}s/ngày)`}
-        >
-          <span className="pm-stats__label">
-            <Flame size={12} aria-hidden="true" /> Chuỗi
+      <div className={`pm-streak-card${me.currentStreak > 0 ? ' is-active' : ''}${streakTierClass(me.currentStreak)}`} aria-label="Chuỗi nghe của bạn">
+        <div className="pm-streak-card__top">
+          <div className="pm-streak-card__hero">
+            <span className="pm-streak-card__emblem" aria-hidden="true">
+              <Flame size={16} />
+            </span>
+            <div className="pm-streak-card__copy">
+              <strong>{me.currentStreak} ngày</strong>
+              <span>Kỷ lục {me.longestStreak} ngày</span>
+            </div>
+          </div>
+          <span className={`pm-streak-card__status${me.activeToday ? ' is-done' : ''}`}>
+            {me.activeToday ? (
+              <>
+                <Check size={11} aria-hidden="true" /> Đã giữ hôm nay
+              </>
+            ) : me.todaySeconds > 0 ? (
+              `Còn ${remainingToday}s`
+            ) : (
+              'Chưa giữ hôm nay'
+            )}
           </span>
-          <strong>{me.currentStreak} ngày</strong>
         </div>
-        <div className="pm-stats__tile">
-          <span className="pm-stats__label">Hôm nay</span>
-          <strong>{formatListenDuration(me.todaySeconds)}</strong>
-        </div>
-        <div className="pm-stats__tile">
-          <span className="pm-stats__label">Tổng nghe</span>
-          <strong>{formatListenDuration(me.totalSeconds)}</strong>
+
+        {!me.activeToday && me.todaySeconds > 0 && (
+          <span className="pm-streak-card__progress" aria-hidden="true">
+            <i style={{ transform: `scaleX(${todayProgress})` }} />
+          </span>
+        )}
+
+        {recentDays.length > 0 && (
+          <div className="pm-streak-week" role="list" aria-label="7 ngày nghe gần nhất">
+            {recentDays.map((day) => {
+              const title = `${shortDayVi(day.day)} · ${day.seconds > 0 ? formatListenDuration(day.seconds) : 'Chưa nghe'}${day.qualified ? ' (đạt chuỗi)' : ''}`;
+              return (
+                <div
+                  key={day.day}
+                  role="listitem"
+                  className={`pm-streak-day${day.qualified ? ' is-hit' : ''}${day.isToday ? ' is-today' : ''}${!day.qualified && day.seconds > 0 ? ' is-partial' : ''}`}
+                  title={title}
+                >
+                  <span className="pm-streak-day__dot" aria-hidden="true">
+                    {day.qualified && <Check size={10} strokeWidth={3} />}
+                  </span>
+                  <span className="pm-streak-day__label">{day.label}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="pm-streak-card__totals">
+          <div>
+            <span>Hôm nay</span>
+            <strong>{formatListenDuration(me.todaySeconds)}</strong>
+          </div>
+          <div>
+            <span>Tổng nghe</span>
+            <strong>{formatListenDuration(me.totalSeconds)}</strong>
+          </div>
         </div>
       </div>
 
@@ -132,14 +200,16 @@ export default function ListeningStats() {
           <p className="pm-stats__empty">
             {scope === 'today'
               ? 'Hôm nay chưa ai có thời lượng nghe.'
-              : 'Chưa có dữ liệu nghe. Bật phát nhạc để bắt đầu tính chuỗi.'}
+              : isStreakScope
+                ? 'Chưa có ai lập chuỗi nghe. Nghe ít nhất 30s để bắt đầu.'
+                : 'Chưa có dữ liệu nghe. Bật phát nhạc để bắt đầu tính chuỗi.'}
           </p>
         ) : (
-          <FlipList className="pm-stats__list" resetKey={scope} role="list" aria-label="Bảng xếp hạng người nghe lâu nhất">
+          <FlipList className="pm-stats__list" resetKey={scope} role="list" aria-label="Bảng xếp hạng người nghe">
             {leaderboard.map((entry) => {
               const mine = Number(entry.userId) === Number(user?.id);
-              const value = entry[metricKey] || 0;
-              const ratio = Math.min(1, Math.max(0.04, value / maxSeconds));
+              const value = metricOf(entry);
+              const ratio = Math.min(1, Math.max(0.05, value / maxMetric));
               return (
                 <div
                   key={entry.userId}
@@ -160,10 +230,18 @@ export default function ListeningStats() {
                       <span className="pm-stats__name" title={entry.name}>
                         {mine ? 'Bạn' : entry.name}
                       </span>
-                      {entry.currentStreak > 0 && (
-                        <span className="pm-stats__streak" title={`Chuỗi ${entry.currentStreak} ngày liên tiếp`}>
-                          <Flame size={11} aria-hidden="true" />
+                      {!isStreakScope && entry.currentStreak > 0 && (
+                        <span
+                          className={`pm-stats__streak${streakTierClass(entry.currentStreak)}`}
+                          title={`Chuỗi ${entry.currentStreak} ngày liên tiếp · Kỷ lục ${entry.longestStreak} ngày`}
+                        >
+                          <Flame size={10} aria-hidden="true" />
                           {entry.currentStreak}
+                        </span>
+                      )}
+                      {isStreakScope && entry.longestStreak > entry.currentStreak && (
+                        <span className="pm-stats__record" title={`Kỷ lục ${entry.longestStreak} ngày`}>
+                          max {entry.longestStreak}
                         </span>
                       )}
                     </div>
@@ -171,7 +249,9 @@ export default function ListeningStats() {
                       <i style={{ transform: `scaleX(${ratio})` }} />
                     </span>
                   </div>
-                  <strong className="pm-stats__time">{formatListenDuration(value)}</strong>
+                  <strong className="pm-stats__time">
+                    {isStreakScope ? `${entry.currentStreak} ngày` : formatListenDuration(value)}
+                  </strong>
                 </div>
               );
             })}
@@ -181,7 +261,7 @@ export default function ListeningStats() {
 
       <p className="pm-stats__note">
         {!socketConnected ? 'Đang kết nối lại… · ' : ''}
-        Nghe ≥ {streakMin}s/ngày (giờ VN) để giữ chuỗi. Kỷ lục của bạn: {me.longestStreak} ngày.
+        Nghe ≥ {streakMin}s mỗi ngày (giờ VN) để nối chuỗi.
       </p>
     </section>
   );

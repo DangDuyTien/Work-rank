@@ -24,11 +24,13 @@ const TABS = [
   { key: 'curated', label: 'Có sẵn' },
   { key: 'mine', label: 'Của tôi' },
 ];
+const PAGE_SIZE = 80;
 
 export default function PlaylistPanel({ canPlay, canQueue }) {
   const { playlists, session, permissions } = usePrivateMedia();
   const [tab, setTab] = useState('curated');
   const [query, setQuery] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
@@ -55,6 +57,16 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
     if (!term) return items;
     return items.filter((item) => `${item.episodeNumber || ''} ${item.title || ''}`.toLowerCase().includes(term));
   }, [items, query]);
+
+  useEffect(() => {
+    setVisibleLimit(PAGE_SIZE);
+  }, [detail?.id, query]);
+
+  const visibleItems = useMemo(
+    () => filteredItems.slice(0, visibleLimit),
+    [filteredItems, visibleLimit],
+  );
+  const hiddenItemCount = Math.max(0, filteredItems.length - visibleItems.length);
 
   const openPlaylist = async (playlist) => {
     setQuery('');
@@ -127,7 +139,10 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
       </div>
 
       {creating && (
-        <div className="pm-playlists__form">
+        <form
+          className="pm-playlists__form"
+          onSubmit={(event) => { event.preventDefault(); if (draftTitle.trim() && !playlists.busy) create(); }}
+        >
           <input
             type="text"
             value={draftTitle}
@@ -140,14 +155,17 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
             <option value="private">Riêng tư</option>
             <option value="shared">Chia sẻ trong Nghe chung</option>
           </select>
-          <button type="button" className="pm-btn pm-btn--primary" onClick={create} disabled={!draftTitle.trim() || playlists.busy}>
+          <button type="submit" className="pm-btn pm-btn--primary" disabled={!draftTitle.trim() || playlists.busy}>
             {playlists.busy ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : null} Tạo
           </button>
-        </div>
+        </form>
       )}
 
       {importing && (
-        <div className="pm-playlists__form">
+        <form
+          className="pm-playlists__form"
+          onSubmit={(event) => { event.preventDefault(); if (draftUrl.trim() && !playlists.busy) importFromUrl(); }}
+        >
           <input
             type="text"
             value={draftUrl}
@@ -160,10 +178,10 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
             <option value="private">Riêng tư</option>
             <option value="shared">Chia sẻ trong Nghe chung</option>
           </select>
-          <button type="button" className="pm-btn pm-btn--primary" onClick={importFromUrl} disabled={!draftUrl.trim() || playlists.busy}>
+          <button type="submit" className="pm-btn pm-btn--primary" disabled={!draftUrl.trim() || playlists.busy}>
             {playlists.busy ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : <Download size={14} aria-hidden="true" />} Nhập
           </button>
-        </div>
+        </form>
       )}
 
       <div className="pm-tabs" role="tablist" aria-label="Nguồn danh sách phát">
@@ -319,7 +337,10 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
           )}
 
           {detail.editable && (
-            <div className="pm-playlist-detail__add">
+            <form
+              className="pm-playlist-detail__add"
+              onSubmit={(event) => { event.preventDefault(); if (addUrl.trim() && !adding) addByUrl(); }}
+            >
               <input
                 type="text"
                 value={addUrl}
@@ -328,10 +349,10 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
                 aria-label="Thêm video bằng link YouTube"
                 spellCheck={false}
               />
-              <button type="button" className="pm-btn" onClick={addByUrl} disabled={!addUrl.trim() || adding}>
+              <button type="submit" className="pm-btn" disabled={!addUrl.trim() || adding}>
                 {adding ? <Loader2 size={14} className="pm-spin" aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />} Thêm
               </button>
-            </div>
+            </form>
           )}
 
           <div className="pm-playlist-detail__search">
@@ -346,46 +367,55 @@ export default function PlaylistPanel({ canPlay, canQueue }) {
           </div>
 
           <ul className="pm-playlist-items">
-            {filteredItems.map((item, index) => (
+            {visibleItems.map((item, index) => (
               <li key={item.id} className={`pm-playlist-item${playingId === item.videoId ? ' is-current' : ''}${item.available ? '' : ' is-unavailable'}`}>
-                <span className="pm-playlist-item__index">{item.episodeNumber ? `Tập ${item.episodeNumber}` : index + 1}</span>
-                <div className="pm-playlist-item__body">
-                  <strong title={item.title || item.videoId}>{item.title || item.videoId}</strong>
-                  <small>
-                    {item.available ? (item.durationSeconds ? formatTime(item.durationSeconds) : 'YouTube') : 'Không thể phát'}
-                  </small>
-                </div>
-                <div className="pm-playlist-item__actions">
-                  <button
-                    type="button"
-                    disabled={!canPlay || !item.available || playlists.busy}
-                    aria-label={`Phát ${item.title}`}
-                    title="Phát từ video này"
-                    onClick={() => playlists.play(detail.id, { mode: detail.playbackMode, startItemId: item.id, repeat: detail.repeatMode })}
-                  >
-                    <Play size={14} aria-hidden="true" />
-                  </button>
-                  {detail.editable && (
-                    <>
-                      <button type="button" disabled={index === 0 || playlists.busy} aria-label="Đưa lên" onClick={() => move(item.id, filteredItems[index - 1]?.id)}>
-                        <ChevronUp size={14} aria-hidden="true" />
-                      </button>
-                      <button type="button" disabled={index === filteredItems.length - 1 || playlists.busy} aria-label="Đưa xuống" onClick={() => move(item.id, filteredItems[index + 1]?.id)}>
-                        <ChevronDown size={14} aria-hidden="true" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Xóa ${item.title}`}
-                        disabled={playlists.busy}
-                        onClick={() => playlists.removeItem(detail.id, item.id)}
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
-                    </>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  className="pm-playlist-item__trigger"
+                  disabled={!canPlay || !item.available || playlists.busy}
+                  aria-label={`Phát ${item.title || item.videoId}`}
+                  title={item.available ? `Bấm để phát từ ${item.title || item.videoId}` : 'Video không thể phát'}
+                  onClick={() => playlists.play(detail.id, { mode: detail.playbackMode, startItemId: item.id, repeat: detail.repeatMode })}
+                >
+                  <span className="pm-playlist-item__index">{item.episodeNumber ? `Tập ${item.episodeNumber}` : index + 1}</span>
+                  <span className="pm-playlist-item__body">
+                    <strong>{item.title || item.videoId}</strong>
+                    <small>
+                      {item.available ? (item.durationSeconds ? formatTime(item.durationSeconds) : 'YouTube') : 'Không thể phát'}
+                    </small>
+                  </span>
+                </button>
+                {detail.editable && (
+                  <div className="pm-playlist-item__actions">
+                    <button type="button" disabled={index === 0 || playlists.busy} aria-label="Đưa lên" onClick={() => move(item.id, visibleItems[index - 1]?.id)}>
+                      <ChevronUp size={14} aria-hidden="true" />
+                    </button>
+                    <button type="button" disabled={index === filteredItems.length - 1 || playlists.busy} aria-label="Đưa xuống" onClick={() => move(item.id, filteredItems[index + 1]?.id)}>
+                      <ChevronDown size={14} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Xóa ${item.title}`}
+                      disabled={playlists.busy}
+                      onClick={() => playlists.removeItem(detail.id, item.id)}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
               </li>
             ))}
+            {hiddenItemCount > 0 && (
+              <li className="pm-playlist-item__more">
+                <button
+                  type="button"
+                  className="pm-btn pm-btn--sm"
+                  onClick={() => setVisibleLimit((n) => n + PAGE_SIZE)}
+                >
+                  Xem thêm {Math.min(PAGE_SIZE, hiddenItemCount)} / còn {hiddenItemCount} video
+                </button>
+              </li>
+            )}
             {!filteredItems.length && <li className="pm-muted">Không có video khớp.</li>}
           </ul>
 

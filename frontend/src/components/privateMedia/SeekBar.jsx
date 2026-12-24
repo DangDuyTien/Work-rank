@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatTime } from './mediaTime';
 
 /**
  * PRIVATE MEDIA — SEEK BAR
@@ -11,12 +12,6 @@ import React, { useEffect, useState } from 'react';
  * otherwise the 2-second heartbeat would yank it back mid-drag. The command is
  * sent once, on release (or on a keyboard step), never on every pixel.
  */
-function formatTime(seconds) {
-  const total = Math.max(0, Math.round(Number(seconds) || 0));
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
-}
 
 export default function SeekBar({ currentTime, duration, canControl, onSeek }) {
   const [dragging, setDragging] = useState(false);

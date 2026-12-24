@@ -773,7 +773,6 @@ export function PrivateMediaProvider({ children }) {
       setNotice: setPlayerNotice,
       isPlayerOwner: lease.isOwner,
       waitingForAdvance: waitingAdvance,
-      waitingForAdvance: waitingAdvance,
       otherTab: lease.otherTab,
       takeOver,
       onPlayerFact,

@@ -40,6 +40,25 @@ function previousDayKey(day) {
   return chatTime.dayKey(prevInstant);
 }
 
+const VN_WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+
+/** Build the ordered list of the last `count` Vietnam calendar days ending at `today`. */
+function lastNDays(today, count = 7) {
+  const days = [];
+  let cursor = today;
+  for (let i = 0; i < count; i += 1) {
+    days.unshift(cursor);
+    cursor = previousDayKey(cursor);
+  }
+  return days;
+}
+
+function shortWeekdayVi(day) {
+  // Noon VN avoids any midnight edge when reading UTC day-of-week.
+  const date = new Date(`${day}T12:00:00${chatTime.VN_OFFSET}`);
+  return VN_WEEKDAYS[date.getUTCDay()] || '';
+}
+
 /**
  * Compute the streak value to DISPLAY right now. If the user's last qualifying
  * day is older than yesterday, their active streak has expired even before
@@ -215,26 +234,44 @@ async function creditListeningSeconds({ userId, day = chatTime.dayKey(), seconds
   });
 }
 
-/** Return the leaderboard + caller's personal summary. */
+/** Return the leaderboard + caller's personal summary (including 7-day streak strip). */
 async function getLeaderboard({ userId, scope = 'all', limit = 20, now = new Date() } = {}) {
   const uid = Number(userId) || 0;
-  const normalizedScope = scope === 'today' ? 'today' : 'all';
+  const normalizedScope = scope === 'today' ? 'today' : scope === 'streak' ? 'streak' : 'all';
   const max = Math.min(Math.max(Number(limit) || 20, 1), 50);
   const today = chatTime.dayKey(now);
+  const recentDayKeys = lastNDays(today, 7);
 
   // Flush the caller's own buffer first so their own stats are immediate.
   if (uid && buffers.has(uid)) {
     await flushUser(uid, now instanceof Date ? now.getTime() : Date.now()).catch(() => {});
   }
 
-  const [allStats, todayDays] = await Promise.all([
+  const [allStats, todayDays, myRecentRows] = await Promise.all([
     ListenStat.findAll({
       where: { totalSeconds: { [Op.gt]: 0 } },
     }),
     ListenDay.findAll({
       where: { day: today, seconds: { [Op.gt]: 0 } },
     }),
+    uid
+      ? ListenDay.findAll({
+        where: { userId: uid, day: { [Op.in]: recentDayKeys } },
+      })
+      : Promise.resolve([]),
   ]);
+
+  const myRecentMap = new Map(myRecentRows.map((row) => [row.day, Number(row.seconds) || 0]));
+  const recentDays = recentDayKeys.map((day) => {
+    const seconds = myRecentMap.get(day) || 0;
+    return {
+      day,
+      label: shortWeekdayVi(day),
+      seconds,
+      qualified: seconds >= STREAK_MIN_SECONDS,
+      isToday: day === today,
+    };
+  });
 
   const todayMap = new Map(todayDays.map((row) => [Number(row.userId), Number(row.seconds) || 0]));
   const statMap = new Map(allStats.map((row) => [Number(row.userId), row]));
@@ -268,16 +305,27 @@ async function getLeaderboard({ userId, scope = 'all', limit = 20, now = new Dat
     };
   });
 
-  const metricKey = normalizedScope === 'today' ? 'todaySeconds' : 'totalSeconds';
   const filtered = normalizedScope === 'today'
     ? entries.filter((entry) => entry.todaySeconds > 0)
-    : entries;
+    : normalizedScope === 'streak'
+      ? entries.filter((entry) => entry.currentStreak > 0 || entry.longestStreak > 0)
+      : entries;
 
-  filtered.sort((a, b) => (
-    (b[metricKey] - a[metricKey])
-    || (b.currentStreak - a.currentStreak)
-    || (a.userId - b.userId)
-  ));
+  if (normalizedScope === 'streak') {
+    filtered.sort((a, b) => (
+      (b.currentStreak - a.currentStreak)
+      || (b.longestStreak - a.longestStreak)
+      || (b.totalSeconds - a.totalSeconds)
+      || (a.userId - b.userId)
+    ));
+  } else {
+    const metricKey = normalizedScope === 'today' ? 'todaySeconds' : 'totalSeconds';
+    filtered.sort((a, b) => (
+      (b[metricKey] - a[metricKey])
+      || (b.currentStreak - a.currentStreak)
+      || (a.userId - b.userId)
+    ));
+  }
 
   const ranked = filtered.map((entry, index) => ({
     rank: index + 1,
@@ -286,17 +334,20 @@ async function getLeaderboard({ userId, scope = 'all', limit = 20, now = new Dat
 
   const myRanked = ranked.find((entry) => entry.userId === uid);
   const myStat = statMap.get(uid);
-  const me = myRanked || {
-    rank: null,
-    userId: uid,
-    name: userMap.get(uid)?.name || null,
-    avatarUrl: userMap.get(uid)?.avatarUrl || null,
-    todaySeconds: todayMap.get(uid) || 0,
-    totalSeconds: Number(myStat?.totalSeconds) || 0,
-    currentStreak: effectiveStreak(myStat, today),
-    longestStreak: Number(myStat?.longestStreak) || 0,
-    lastListenDay: myStat?.lastListenDay || null,
-    activeToday: (todayMap.get(uid) || 0) >= STREAK_MIN_SECONDS,
+  const me = {
+    ...(myRanked || {
+      rank: null,
+      userId: uid,
+      name: userMap.get(uid)?.name || null,
+      avatarUrl: userMap.get(uid)?.avatarUrl || null,
+      todaySeconds: todayMap.get(uid) || 0,
+      totalSeconds: Number(myStat?.totalSeconds) || 0,
+      currentStreak: effectiveStreak(myStat, today),
+      longestStreak: Number(myStat?.longestStreak) || 0,
+      lastListenDay: myStat?.lastListenDay || null,
+      activeToday: (todayMap.get(uid) || 0) >= STREAK_MIN_SECONDS,
+    }),
+    recentDays,
   };
 
   return {

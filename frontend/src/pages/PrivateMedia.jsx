@@ -143,11 +143,11 @@ function TransportBar({ canControl, activationNeeded, onActivate, nextTitle }) {
           <span className="pm-volume-label">Âm lượng của bạn</span>
           <VolumeBar volume={volume.volume} muted={volume.muted} onToggleMute={volume.toggleMute} onVolume={volume.setVolume} />
         </div>
-        <span className="pm-inline-bar__state">
-          {session?.video
-            ? (session.status === 'PLAYING' ? 'Đang phát' : session.status === 'PAUSED' ? 'Tạm dừng' : 'Đã dừng')
-            : 'Chưa có video'}
-        </span>
+        {session?.playlist?.total > 0 && (
+          <span className="pm-inline-bar__state">
+            {session.playlist.played}/{session.playlist.total}
+          </span>
+        )}
       </div>
       {activationNeeded && (
         <button type="button" className="pm-btn pm-btn--accent" onClick={onActivate}>
@@ -216,6 +216,56 @@ export default function PrivateMedia() {
     if (!canControl || !relatedAvailable) return;
     pm.sendCommand('SET_AUTOPLAY', { enabled: !autoplayEnabled }, { busyKey: 'SET_AUTOPLAY' });
   }, [autoplayEnabled, canControl, pm, relatedAvailable]);
+
+  // Ergonomic keyboard shortcuts while on the Media page (never hijacks typing).
+  useEffect(() => {
+    if (!pm.entitled) return undefined;
+    const onKeyDown = (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+
+      const key = event.key;
+      const lower = key.toLowerCase();
+
+      if (lower === 'm') {
+        event.preventDefault();
+        pm.volume.toggleMute();
+        return;
+      }
+
+      if (!canControl || !session?.video) return;
+
+      if ((key === ' ' && tag !== 'BUTTON' && tag !== 'A') || lower === 'k') {
+        event.preventDefault();
+        pm.sendCommand('TOGGLE_PLAY_PAUSE');
+      } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        event.preventDefault();
+        const delta = key === 'ArrowRight' ? 10 : -10;
+        const duration = Number(session?.durationSeconds) || Number(session?.video?.durationSeconds) || 0;
+        const elapsed = session.status === 'PLAYING'
+          ? Math.max(0, (Date.now() - (session.receivedAt || Date.now())) / 1000)
+          : 0;
+        const nowPos = Number(session.currentTime || 0) + elapsed;
+        const clamped = Math.max(0, duration > 0 ? Math.min(duration, nowPos + delta) : nowPos + delta);
+        pm.seekTo(Math.round(clamped));
+      } else if (event.shiftKey && lower === 'n') {
+        const hasNext = Boolean(nextTrack || session?.playlist?.repeat === 'all' || autoplayEnabled);
+        if (hasNext && pm.busyAction !== 'NEXT') {
+          event.preventDefault();
+          pm.sendCommand('NEXT');
+        }
+      } else if (event.shiftKey && lower === 'p') {
+        if (session?.hasPrevious && pm.busyAction !== 'PREVIOUS') {
+          event.preventDefault();
+          pm.sendCommand('PREVIOUS');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [autoplayEnabled, canControl, nextTrack, pm, session]);
 
   const loadRecent = useCallback(async () => {
     try {
@@ -645,31 +695,27 @@ export default function PrivateMedia() {
             />
 
             {(nextTrack || autoplayEnabled) && (
-              <div className="pm-now__up-next">
-                <SkipForward size={14} aria-hidden="true" />
+              <button
+                type="button"
+                className="pm-now__up-next"
+                disabled={!canControl || !session?.video || pm.busyAction === 'NEXT'}
+                onClick={() => pm.sendCommand('NEXT')}
+                title={canControl && session?.video
+                  ? `Bấm để chuyển ngay sang: ${nextTrack?.title || suggestedNext?.title || 'bài tiếp theo'}`
+                  : undefined}
+              >
+                {pm.busyAction === 'NEXT'
+                  ? <Loader2 size={14} className="pm-spin" aria-hidden="true" />
+                  : <SkipForward size={14} aria-hidden="true" />}
                 <span>{nextTrack ? 'Tiếp theo' : 'Gợi ý'}</span>
-                <strong title={nextTrack?.title || suggestedNext?.title || ''}>
+                <strong>
                   {nextTrack
                     ? (nextTrack.title || nextTrack.videoId)
                     : suggestedLoading
                       ? 'Đang tìm video gợi ý…'
                       : (suggestedNext?.title || suggestedNext?.videoId || 'Tự chuyển video gợi ý khi hết bài')}
                 </strong>
-                {canControl && session?.video && (
-                  <button
-                    type="button"
-                    className="pm-now__next-btn"
-                    disabled={pm.busyAction === 'NEXT'}
-                    onClick={() => pm.sendCommand('NEXT')}
-                    title="Chuyển ngay sang bài tiếp theo"
-                  >
-                    {pm.busyAction === 'NEXT'
-                      ? <Loader2 size={12} className="pm-spin" aria-hidden="true" />
-                      : <SkipForward size={12} aria-hidden="true" />}
-                    Tiếp theo
-                  </button>
-                )}
-              </div>
+              </button>
             )}
 
             {pm.player.waitingForAdvance && (
@@ -866,9 +912,16 @@ export default function PrivateMedia() {
             </div>
 
             {session?.playlist?.next && (
-              <p className="pm-queue-card__next">
-                <strong>Tiếp theo từ danh sách:</strong> {session.playlist.next.title || session.playlist.next.videoId}
-              </p>
+              <button
+                type="button"
+                className="pm-queue-card__next"
+                disabled={!canControl || !session?.video || pm.busyAction === 'NEXT'}
+                onClick={() => pm.sendCommand('NEXT')}
+                title={`Bấm để chuyển ngay sang: ${session.playlist.next.title || session.playlist.next.videoId}`}
+              >
+                <SkipForward size={13} aria-hidden="true" />
+                <span><strong>Tiếp theo từ danh sách:</strong> {session.playlist.next.title || session.playlist.next.videoId}</span>
+              </button>
             )}
 
             {session?.queue?.length ? (

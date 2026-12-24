@@ -598,10 +598,11 @@ async function getParticipants(req, res) {
   }
 }
 
-/** GET /api/private-media/stats?scope=all|today&limit=20 — streak & leaderboard. */
+/** GET /api/private-media/stats?scope=all|today|streak&limit=20 — streak & leaderboard. */
 async function getListenStats(req, res) {
   try {
-    const scope = String(req.query.scope || 'all').toLowerCase() === 'today' ? 'today' : 'all';
+    const raw = String(req.query.scope || 'all').toLowerCase();
+    const scope = raw === 'today' ? 'today' : raw === 'streak' ? 'streak' : 'all';
     return res.status(200).json(await listenStatsService.getLeaderboard({
       userId: req.user.id,
       scope,

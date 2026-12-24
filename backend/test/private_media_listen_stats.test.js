@@ -115,4 +115,30 @@ test('GET /api/private-media/stats ranks longest listener first and conceals fro
   assert.equal(todayRes.body.leaderboard[0].todaySeconds, 600);
   assert.equal(todayRes.body.leaderboard[1].userId, bob.id);
   assert.equal(todayRes.body.me.rank, 1);
+
+  // 7-day recentDays calendar strip is returned for the caller.
+  assert.equal(todayRes.body.me.recentDays.length, 7);
+  assert.equal(todayRes.body.me.recentDays[6].isToday, true);
+  assert.equal(todayRes.body.me.recentDays[6].qualified, true);
+});
+
+test('scope=streak ranks by active streak first, then longest streak', async () => {
+  const today = require('../src/services/privateMedia/chatTime').dayKey();
+  const prev1 = require('../src/services/privateMedia/chatTime').dayKey(
+    new Date(require('../src/services/privateMedia/chatTime').dayStartsAt(today).getTime() - 1000),
+  );
+  // Alice has a 2-day active streak (prev1 + today) with modest total time.
+  await stats.creditListeningSeconds({ userId: alice.id, day: prev1, seconds: 60 });
+  await stats.creditListeningSeconds({ userId: alice.id, day: today, seconds: 60 });
+  // Bob listened 2 hours today only (1-day streak).
+  await stats.creditListeningSeconds({ userId: bob.id, day: today, seconds: 7200 });
+
+  const streakRes = await request(app)
+    .get('/api/private-media/stats?scope=streak')
+    .set('Authorization', `Bearer ${token(alice)}`);
+  assert.equal(streakRes.status, 200);
+  assert.equal(streakRes.body.leaderboard[0].userId, alice.id);
+  assert.equal(streakRes.body.leaderboard[0].currentStreak, 2);
+  assert.equal(streakRes.body.leaderboard[1].userId, bob.id);
+  assert.equal(streakRes.body.leaderboard[1].currentStreak, 1);
 });
