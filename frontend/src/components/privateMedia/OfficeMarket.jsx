@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownRight, ArrowUpRight, Candy, ChevronRight, Clock, Coffee, Coins,
-  CreditCard, CupSoda, Disc3, Flame, Loader2, Minus, Newspaper, Package, Plus,
-  Soup, Store, TrendingUp, Trophy,
+  ArrowDownRight, ArrowUpRight, Candy, Check, ChevronRight, Clock, Coffee,
+  Coins, Copy, CupSoda, Disc3, Eye, EyeOff, Flame, Loader2, Minus, Newspaper,
+  Package, Plus, ShieldCheck, Soup, Store, TrendingUp, Trophy,
 } from 'lucide-react';
 import DefaultAvatar from '../DefaultAvatar';
 import {
@@ -27,6 +27,8 @@ const ITEM_ICONS = {
   cassette: Disc3,
 };
 
+const MASK_KEY = 'workrank:pm-bank:mask-balance';
+
 export function formatVnd(amount) {
   const value = Math.round(Number(amount) || 0);
   return `${value.toLocaleString('vi-VN')} ₫`;
@@ -42,6 +44,16 @@ function formatCountdown(ms) {
   const m = Math.floor(totalSec / 60);
   const s = totalSec % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+/** Crisp double-diamond emblem inspired by modern Vietnamese crimson-black banking. */
+function BankDiamondMark({ size = 18 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 28 20" fill="none" aria-hidden="true" className="pm-tcb-mark">
+      <path d="M10 1.5L18.5 10L10 18.5L1.5 10L10 1.5Z" stroke="#E60012" strokeWidth="2.8" strokeLinejoin="miter" />
+      <path d="M18 1.5L26.5 10L18 18.5L9.5 10L18 1.5Z" stroke="#E60012" strokeWidth="2.8" strokeLinejoin="miter" />
+    </svg>
+  );
 }
 
 /** Spacious area sparkline with end-point marker so trends read at a glance. */
@@ -82,12 +94,13 @@ function Sparkline({ points = [], up = true, id = 'spark' }) {
 }
 
 /**
- * CHỢ CÔNG SỞ — Banking Wealth Card + Live 2-Minute Trading Desk
+ * CHỢ CÔNG SỞ — Techcombank-Style Private Banking & Live Trading Desk
  *
- * Compact trigger card in the rail shows live rolling balance, LIVE dot and
- * race rank. Clicking opens a spacious 980px desk with a real-banking feel,
- * live accruing money per second while listening, 2-minute market ticks, and
- * a Top Đại Gia race leaderboard showing everyone's live listening time.
+ * Crisp obsidian / pure-white / crimson (#E60012) aesthetic featuring:
+ *   - Priority account card with balance visibility toggle (eye icon),
+ *     account number copy, and live "Sinh lời tự động" per-second accrual
+ *   - Authentic SMS-style balance change notification strip
+ *   - 2-minute live trading floor + Buy/Sell Order Ticket + Đua Top Đại Gia
  */
 export default function OfficeMarket() {
   const { user } = useAuth();
@@ -105,11 +118,34 @@ export default function OfficeMarket() {
   const [submitting, setSubmitting] = useState(false);
   const [earnedBadge, setEarnedBadge] = useState(null);
   const [bankNotice, setBankNotice] = useState(null);
+  const [copiedAcct, setCopiedAcct] = useState(false);
+  const [maskBalance, setMaskBalance] = useState(() => {
+    try { return localStorage.getItem(MASK_KEY) === '1'; } catch { return false; }
+  });
   const [tickNow, setTickNow] = useState(() => Date.now());
   const hasDataRef = useRef(false);
   const earnedTimerRef = useRef(null);
 
   const isPlayingLocal = session?.status === 'PLAYING' && Boolean(session?.video);
+  const uidPad = String(user?.id || 1).padStart(4, '0');
+  const accountFull = `1903 8868 ${uidPad}`;
+  const accountShort = `1903••••${uidPad}`;
+
+  const toggleMask = () => {
+    setMaskBalance((prev) => {
+      const next = !prev;
+      try { localStorage.setItem(MASK_KEY, next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  };
+
+  const copyAccount = async () => {
+    try {
+      await navigator.clipboard.writeText(accountFull.replace(/\s+/g, ''));
+      setCopiedAcct(true);
+      setTimeout(() => setCopiedAcct(false), 1800);
+    } catch { /* ignore */ }
+  };
 
   const load = useCallback(async ({ silent = false } = {}) => {
     if (!entitled) return;
@@ -137,7 +173,8 @@ export default function OfficeMarket() {
       if (payload?.earned > 0) {
         const text = `+${formatVnd(payload.earned)}`;
         setEarnedBadge(text);
-        setBankNotice(`Biến động số dư: ${text} từ thưởng nghe nhạc`);
+        const sd = payload.balance != null ? ` | SD: ${formatVnd(payload.balance)}` : '';
+        setBankNotice(`TK ${accountShort} | +${Math.round(payload.earned).toLocaleString('vi-VN')} VND | Sinh lời nghe nhạc${sd}`);
         clearTimeout(earnedTimerRef.current);
         earnedTimerRef.current = setTimeout(() => setEarnedBadge(null), 4500);
       }
@@ -150,7 +187,7 @@ export default function OfficeMarket() {
       socket.off('private-media:wallet-earned', onWalletEarned);
       clearTimeout(earnedTimerRef.current);
     };
-  }, [socket, load]);
+  }, [socket, load, accountShort]);
 
   // Auto-refresh right when the 2-minute market tick flips.
   const nextTickAt = data?.market?.nextTickAt || 0;
@@ -268,19 +305,18 @@ export default function OfficeMarket() {
       }
       const t = result?.trade;
       if (t) {
+        const sd = ` | SD: ${formatVnd(t.balance)}`;
         if (t.side === 'buy') {
-          const msg = `Mua ${t.quantity} ${t.itemName} · -${formatVnd(t.totalAmount)}`;
-          setBankNotice(`Biến động số dư: ${msg}`);
-          toast.success(`Đã ${msg.toLowerCase()}.`);
+          setBankNotice(`TK ${accountShort} | -${Math.round(t.totalAmount).toLocaleString('vi-VN')} VND | Mua ${t.quantity} ${t.itemName}${sd}`);
+          toast.success(`Đã mua ${t.quantity} ${t.itemName} (${formatVnd(t.totalAmount)}).`);
         } else {
           const pnlText = t.realizedPnl === 0
             ? 'hòa vốn'
             : t.realizedPnl > 0
               ? `lãi +${formatVnd(t.realizedPnl)}`
               : `lỗ ${formatVnd(t.realizedPnl)}`;
-          const msg = `Bán ${t.quantity} ${t.itemName} · +${formatVnd(t.totalAmount)} (${pnlText})`;
-          setBankNotice(`Biến động số dư: ${msg}`);
-          toast.success(`Đã ${msg.toLowerCase()}.`);
+          setBankNotice(`TK ${accountShort} | +${Math.round(t.totalAmount).toLocaleString('vi-VN')} VND | Bán ${t.quantity} ${t.itemName} (${pnlText})${sd}`);
+          toast.success(`Đã bán ${t.quantity} ${t.itemName} thu ${formatVnd(t.totalAmount)} (${pnlText}).`);
         }
       }
       setQty(1);
@@ -289,10 +325,9 @@ export default function OfficeMarket() {
     } finally {
       setSubmitting(false);
     }
-  }, [canSubmit, safeQty, selectedItem, toast, tradeSide]);
+  }, [accountShort, canSubmit, safeQty, selectedItem, toast, tradeSide]);
 
   const SelectedIcon = (selectedItem && ITEM_ICONS[selectedItem.key]) || Store;
-  const accountNo = `WR •••• ${String(user?.id || 0).padStart(4, '0')}`;
 
   return (
     <>
@@ -304,14 +339,14 @@ export default function OfficeMarket() {
       >
         <div className="pm-market-trigger__top">
           <span className="pm-market-trigger__title">
-            <Store size={15} aria-hidden="true" />
+            <BankDiamondMark size={18} />
             Chợ Công Sở
-            {activelyEarning && <i className="pm-live-dot" title="Đang nghe và nhận tiền trực tiếp" aria-hidden="true" />}
+            {activelyEarning && <i className="pm-live-dot" title="Đang nghe và sinh lời trực tiếp" aria-hidden="true" />}
           </span>
           <span className="pm-market-trigger__wallet">
             {earnedBadge && <em className="pm-market-trigger__earned">{earnedBadge}</em>}
             <strong>
-              <AnimatedNumber value={wallet.netWorth} duration={500} formatFn={formatVndCompact} />
+              {maskBalance ? '•••••• ₫' : <AnimatedNumber value={wallet.netWorth} duration={500} formatFn={formatVndCompact} />}
             </strong>
             <ChevronRight size={14} aria-hidden="true" />
           </span>
@@ -319,7 +354,7 @@ export default function OfficeMarket() {
         <div className="pm-market-trigger__sub">
           <span className={`pm-market-trigger__news${headline?.direction === 'up' ? ' is-up' : ' is-down'}`}>
             {wallet.rank === 1
-              ? 'Top #1 tài sản toàn phòng'
+              ? 'Priority Top #1 toàn phòng'
               : wallet.rivalAbove
                 ? `Hạng #${wallet.rank || '—'} · kém ${wallet.rivalAbove.name} ${formatVndCompact(wallet.rivalAbove.gap)}`
                 : headline
@@ -335,82 +370,120 @@ export default function OfficeMarket() {
       <AnimatedModal
         isOpen={open}
         onClose={() => setOpen(false)}
-        title="Chợ Công Sở · Tài khoản & Đua Top"
+        title="WorkRank Private Banking · Chợ Công Sở"
         maxWidth={980}
+        className="pm-tcb-modal"
       >
-        <div className="pm-market">
-          {/* Banking-style private wealth card */}
-          <div className="pm-bank-card">
-            <div className="pm-bank-card__top">
-              <div className="pm-bank-card__brand">
-                <CreditCard size={16} aria-hidden="true" />
-                <span>WORKRANK PAY</span>
-                <em>{accountNo}</em>
+        <div className="pm-market pm-tcb">
+          {/* Techcombank-style Obsidian Priority Account Card */}
+          <div className="pm-tcb-card">
+            <div className="pm-tcb-card__ribbon" aria-hidden="true" />
+            <div className="pm-tcb-card__top">
+              <div className="pm-tcb-card__brand">
+                <BankDiamondMark size={22} />
+                <div className="pm-tcb-card__brand-copy">
+                  <strong>WORKRANK <b>PRIORITY</b></strong>
+                  <div className="pm-tcb-card__acct">
+                    <span>STK {accountFull}</span>
+                    <button
+                      type="button"
+                      className="pm-tcb-icon-btn"
+                      onClick={copyAccount}
+                      aria-label="Sao chép số tài khoản"
+                      title="Sao chép số tài khoản"
+                    >
+                      {copiedAcct ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                    </button>
+                  </div>
+                </div>
               </div>
-              <div className="pm-bank-card__badges">
+
+              <div className="pm-tcb-card__badges">
                 {activelyEarning ? (
-                  <span className="pm-bank-live">
-                    <i aria-hidden="true" /> Đang nhận +{formatVnd(wallet.ratePerMinute)}/phút
+                  <span className="pm-tcb-pill is-live">
+                    <i aria-hidden="true" /> Sinh lời tự động · +{formatVndCompact(wallet.ratePerMinute)}/p
                   </span>
                 ) : (
-                  <span className="pm-bank-idle">Bật nhạc để nhận +{formatVnd(wallet.ratePerMinute)}/phút</span>
+                  <span className="pm-tcb-pill">Bật nhạc để kích hoạt sinh lời +{formatVndCompact(wallet.ratePerMinute)}/p</span>
                 )}
                 {wallet.rank === 1 ? (
-                  <span className="pm-bank-rank is-top">
-                    <Trophy size={12} aria-hidden="true" /> Top #1 toàn phòng
+                  <span className="pm-tcb-pill is-gold">
+                    <Trophy size={12} aria-hidden="true" /> Top #1 Tài Sản
                   </span>
                 ) : wallet.rivalAbove ? (
-                  <span className="pm-bank-rank">
-                    Hạng #{wallet.rank || '—'} · kém {wallet.rivalAbove.name} {formatVnd(wallet.rivalAbove.gap)}
+                  <span className="pm-tcb-pill is-rival">
+                    Hạng #{wallet.rank || '—'} · kém {wallet.rivalAbove.name} {formatVndCompact(wallet.rivalAbove.gap)}
                   </span>
                 ) : null}
               </div>
             </div>
 
-            <div className="pm-bank-card__main">
-              <div className="pm-bank-card__balance">
-                <span>Tổng tài sản thực (Tiền mặt + Hàng giữ)</span>
-                <strong>
-                  <AnimatedNumber value={wallet.netWorth} duration={600} formatFn={formatVnd} />
+            <div className="pm-tcb-card__body">
+              <div className="pm-tcb-card__balance">
+                <div className="pm-tcb-card__bal-label">
+                  <span>Tổng tài sản khả dụng &amp; đầu tư</span>
+                  <button
+                    type="button"
+                    className="pm-tcb-eye"
+                    onClick={toggleMask}
+                    aria-label={maskBalance ? 'Hiện số dư' : 'Ẩn số dư'}
+                    title={maskBalance ? 'Hiện số dư' : 'Ẩn số dư'}
+                  >
+                    {maskBalance ? <Eye size={14} aria-hidden="true" /> : <EyeOff size={14} aria-hidden="true" />}
+                  </button>
+                </div>
+                <strong className="pm-tcb-card__amount">
+                  {maskBalance
+                    ? '•••••••• ₫'
+                    : <AnimatedNumber value={wallet.netWorth} duration={600} formatFn={formatVnd} />}
                 </strong>
-                {activelyEarning && (
-                  <div className="pm-bank-accrue">
-                    <div className="pm-bank-accrue__text">
-                      <span>Đang tích lũy live: <b>+{formatVnd(liveAccruedVnd)}</b></span>
-                      <span>Trả vào ví sau {liveSecondsLeft}s</span>
-                    </div>
-                    <span className="pm-bank-accrue__bar" aria-hidden="true">
-                      <i style={{ transform: `scaleX(${liveAccrueRatio})` }} />
+
+                <div className="pm-tcb-sinhloi">
+                  <div className="pm-tcb-sinhloi__row">
+                    <span>
+                      <ShieldCheck size={13} aria-hidden="true" />
+                      {activelyEarning
+                        ? <>Sinh lời tự động: <b>+{formatVnd(liveAccruedVnd)}</b></>
+                        : 'Sinh lời tự động đang chờ phát nhạc'}
                     </span>
+                    {activelyEarning && <em>Cộng số dư sau {liveSecondsLeft}s</em>}
                   </div>
-                )}
+                  <span className="pm-tcb-sinhloi__bar" aria-hidden="true">
+                    <i style={{ transform: `scaleX(${activelyEarning ? liveAccrueRatio : 0})` }} />
+                  </span>
+                </div>
               </div>
 
-              <div className="pm-bank-card__breakdown">
+              <div className="pm-tcb-card__metrics">
                 <div>
-                  <span>Số dư khả dụng</span>
-                  <strong><AnimatedNumber value={wallet.balance} duration={500} formatFn={formatVnd} /></strong>
+                  <span>Tài khoản thanh toán</span>
+                  <strong>
+                    {maskBalance ? '•••••• ₫' : <AnimatedNumber value={wallet.balance} duration={500} formatFn={formatVnd} />}
+                  </strong>
                 </div>
                 <div>
-                  <span>Hàng đang giữ</span>
-                  <strong><AnimatedNumber value={wallet.holdingsValue} duration={500} formatFn={formatVnd} /></strong>
+                  <span>Danh mục hàng hóa</span>
+                  <strong>
+                    {maskBalance ? '•••••• ₫' : <AnimatedNumber value={wallet.holdingsValue} duration={500} formatFn={formatVnd} />}
+                  </strong>
                 </div>
                 <div>
-                  <span>Nghe hôm nay</span>
+                  <span>Thời lượng nghe hôm nay</span>
                   <strong>{formatListenDuration(liveTodaySec)}</strong>
                 </div>
                 <div>
-                  <span>Hệ số thưởng</span>
+                  <span>Hệ số lãi suất</span>
                   <strong>
-                    ×{wallet.streakMultiplier}{roomMode === 'shared' ? ' · +25%' : ''}
+                    ×{wallet.streakMultiplier}{roomMode === 'shared' ? ' · +25% Chung' : ''}
                   </strong>
                 </div>
               </div>
             </div>
 
             {bankNotice && (
-              <div className="pm-bank-card__notice" role="status">
-                {bankNotice}
+              <div className="pm-tcb-sms" role="status">
+                <span>BIẾN ĐỘNG</span>
+                <p>{bankNotice}</p>
               </div>
             )}
           </div>
@@ -418,7 +491,7 @@ export default function OfficeMarket() {
           {headline && (
             <button
               type="button"
-              className={`pm-market__news${headline.direction === 'up' ? ' is-up' : ' is-down'}`}
+              className={`pm-market__news pm-tcb-news${headline.direction === 'up' ? ' is-up' : ' is-down'}`}
               onClick={() => selectItem(headline.itemKey)}
               title="Bấm để chọn nhanh mặt hàng đang có tin nóng"
             >
@@ -427,11 +500,11 @@ export default function OfficeMarket() {
               </span>
               <div className="pm-market__news-body">
                 <strong>
-                  Tin vỉa hè · {headline.itemName} ({headline.changePct >= 0 ? '+' : ''}{headline.changePct}%)
+                  Tin thị trường · {headline.itemName} ({headline.changePct >= 0 ? '+' : ''}{headline.changePct}%)
                 </strong>
                 <p>{headline.text}</p>
               </div>
-              <span className="pm-market__countdown" title="Giá chợ cập nhật đồng loạt mỗi 2 phút cho cả phòng">
+              <span className="pm-market__countdown" title="Bảng giá cập nhật đồng loạt mỗi 2 phút">
                 <i className="pm-live-dot" aria-hidden="true" /> Đổi giá {countdown}
               </span>
             </button>
@@ -442,7 +515,7 @@ export default function OfficeMarket() {
             <div className="pm-market__floor">
               <div className="pm-market__section-head">
                 <h3>Bảng giá trực tiếp</h3>
-                <span>Cập nhật mỗi 2 phút · bấm món để mua/bán</span>
+                <span>Cập nhật mỗi 2 phút · bấm món để giao dịch</span>
               </div>
 
               {loading && !data ? (
@@ -465,7 +538,7 @@ export default function OfficeMarket() {
                         key={item.key}
                         type="button"
                         role="listitem"
-                        className={`pm-mkt-card${active ? ' is-selected' : ''}${item.featured ? ' is-featured' : ''}`}
+                        className={`pm-mkt-card pm-tcb-item${active ? ' is-selected' : ''}${item.featured ? ' is-featured' : ''}`}
                         onClick={() => selectItem(item.key)}
                         aria-pressed={active}
                       >
@@ -476,7 +549,7 @@ export default function OfficeMarket() {
                         <div className="pm-mkt-card__info">
                           <div className="pm-mkt-card__name">
                             <strong>{item.name}</strong>
-                            {item.featured && <em className="pm-market-item__hot">Tin nóng</em>}
+                            {item.featured && <em className="pm-tcb-hot">Tin nóng</em>}
                           </div>
                           <div className="pm-mkt-card__meta">
                             <span>{item.tag}</span>
@@ -507,9 +580,9 @@ export default function OfficeMarket() {
               )}
             </div>
 
-            {/* Right: Order Ticket + Live Top Đại Gia / Kho hàng */}
+            {/* Right: Techcombank-style Order Ticket + Live Đua Top Đại Gia / Kho hàng */}
             <div className="pm-market__desk">
-              <form className="pm-order-ticket" onSubmit={submitOrder} aria-label="Phiếu đặt lệnh">
+              <form className="pm-order-ticket pm-tcb-ticket" onSubmit={submitOrder} aria-label="Phiếu đặt lệnh">
                 <div className="pm-order-ticket__head">
                   <div className="pm-order-ticket__item">
                     <span className="pm-order-ticket__icon" aria-hidden="true">
@@ -595,13 +668,13 @@ export default function OfficeMarket() {
 
                 <div className="pm-order-ticket__calc">
                   <div>
-                    <span>{tradeSide === 'buy' ? 'Tổng tiền mua' : 'Tổng tiền thu về'}</span>
+                    <span>{tradeSide === 'buy' ? 'Thanh toán' : 'Tiền nhận về'}</span>
                     <strong>{formatVnd(orderTotal)}</strong>
                   </div>
                   {tradeSide === 'buy' ? (
                     <div>
-                      <span>Số dư còn lại</span>
-                      <strong>{formatVnd(Math.max(0, wallet.balance - orderTotal))}</strong>
+                      <span>Số dư sau lệnh</span>
+                      <strong>{maskBalance ? '•••••• ₫' : formatVnd(Math.max(0, wallet.balance - orderTotal))}</strong>
                     </div>
                   ) : (
                     <div>
@@ -617,21 +690,21 @@ export default function OfficeMarket() {
 
                 <button
                   type="submit"
-                  className={`pm-order-submit${tradeSide === 'sell' ? ' is-sell' : ''}`}
+                  className={`pm-order-submit pm-tcb-submit${tradeSide === 'sell' ? ' is-sell' : ''}`}
                   disabled={!canSubmit}
                 >
                   {submitting && <Loader2 size={15} className="pm-spin" aria-hidden="true" />}
                   {tradeSide === 'buy'
                     ? (maxBuy < 1
-                      ? 'Chưa đủ tiền — nghe thêm để nhận 200đ/p'
-                      : `Mua ${safeQty} ${selectedItem?.name || ''} · ${formatVndCompact(orderTotal)}`)
+                      ? 'Chưa đủ số dư — nghe thêm để nhận 200 ₫/p'
+                      : `Xác nhận mua ${safeQty} · ${formatVndCompact(orderTotal)}`)
                     : (heldQty < 1
                       ? 'Bạn chưa giữ món này để bán'
-                      : `Bán ${safeQty} ${selectedItem?.name || ''} · ${formatVndCompact(orderTotal)}`)}
+                      : `Xác nhận bán ${safeQty} · ${formatVndCompact(orderTotal)}`)}
                 </button>
               </form>
 
-              <div className="pm-market-side">
+              <div className="pm-market-side pm-tcb-side">
                 <div className="pm-market-side__head">
                   <SegmentedControl
                     ariaLabel="Đua top và kho hàng"
@@ -639,13 +712,13 @@ export default function OfficeMarket() {
                     onChange={setSideTab}
                     options={[
                       { key: 'rich', label: 'Đua Top Đại Gia' },
-                      { key: 'bag', label: holdings.length ? `Kho hàng (${holdings.length})` : 'Kho hàng' },
+                      { key: 'bag', label: holdings.length ? `Danh mục (${holdings.length})` : 'Danh mục' },
                     ]}
                   />
                   {wallet.activeListenersCount > 0 && (
                     <span className="pm-market-side__live">
                       <i className="pm-live-dot" aria-hidden="true" />
-                      {wallet.activeListenersCount} đang nghe
+                      {wallet.activeListenersCount} thành viên đang nghe trực tiếp
                     </span>
                   )}
                 </div>
@@ -656,7 +729,7 @@ export default function OfficeMarket() {
                       <div className="pm-market__empty">
                         <Trophy size={22} aria-hidden="true" />
                         <p>Chưa có ai lên bảng Đua Top</p>
-                        <span>Bật nhạc nghe để trở thành người đầu tiên kiếm 200 ₫/phút!</span>
+                        <span>Bật nhạc nghe để kích hoạt tài khoản sinh lời 200 ₫/phút!</span>
                       </div>
                     ) : (
                       <FlipList className="pm-market__leaders" resetKey={sideTab} role="list" aria-label="Bảng xếp hạng Đua Top Đại Gia">
@@ -665,7 +738,7 @@ export default function OfficeMarket() {
                           const liveEntryTotal = (entry.totalSeconds || 0) + (entry.isListening ? elapsedSec : 0);
                           const liveEntryToday = (entry.todaySeconds || 0) + (entry.isListening ? elapsedSec : 0);
                           return (
-                            <div key={entry.userId} role="listitem" className={`pm-market-leader${mine ? ' is-mine' : ''}${entry.rank === 1 ? ' is-top' : ''}`}>
+                            <div key={entry.userId} role="listitem" className={`pm-market-leader pm-tcb-leader${mine ? ' is-mine' : ''}${entry.rank === 1 ? ' is-top' : ''}`}>
                               <span className="pm-stats__rank">{entry.rank}</span>
                               <span className="pm-leader-avatar">
                                 <DefaultAvatar
@@ -691,7 +764,7 @@ export default function OfficeMarket() {
                                 <span className="pm-market-leader__sub">
                                   <Clock size={10} aria-hidden="true" />
                                   Nghe {formatListenDuration(liveEntryTotal)}
-                                  {liveEntryToday > 0 ? ` (hôm nay ${formatListenDuration(liveEntryToday)})` : ''}
+                                  {liveEntryToday > 0 ? ` · hôm nay ${formatListenDuration(liveEntryToday)}` : ''}
                                 </span>
                               </div>
                               <strong className="pm-market-leader__worth">
@@ -706,11 +779,11 @@ export default function OfficeMarket() {
                   ) : holdings.length === 0 ? (
                     <div className="pm-market__empty">
                       <Package size={22} aria-hidden="true" />
-                      <p>Kho hàng đang trống</p>
-                      <span>Nghe nhạc 1 phút để nhận {formatVnd(wallet.ratePerMinute)}, rồi chọn món bên trái để gom hàng.</span>
+                      <p>Danh mục đầu tư đang trống</p>
+                      <span>Nghe nhạc 1 phút để nhận {formatVnd(wallet.ratePerMinute)}, rồi chọn mặt hàng bên trái để mua.</span>
                     </div>
                   ) : (
-                    <div className="pm-market__bag" role="list" aria-label="Kho hàng của bạn">
+                    <div className="pm-market__bag" role="list" aria-label="Danh mục hàng hóa của bạn">
                       {holdings.map((item) => {
                         const gain = item.pnl >= 0;
                         return (
@@ -745,8 +818,8 @@ export default function OfficeMarket() {
           <p className="pm-market__footer">
             <TrendingUp size={14} aria-hidden="true" />
             <span>
-              Nghe nhạc thật nhận <strong>200 ₫/phút</strong> · Chuỗi 3 ngày ×1.2 · 7 ngày ×1.5 · 14 ngày ×2 ·{' '}
-              {roomMode === 'shared' ? 'Đang ở Nghe chung (+25%)' : 'Vào Nghe chung để nhận thêm +25%'}.
+              Sinh lời tự động <strong>200 ₫/phút</strong> khi nghe thật · Chuỗi 3 ngày ×1.2 · 7 ngày ×1.5 · 14 ngày ×2 ·{' '}
+              {roomMode === 'shared' ? 'Đang ở Nghe chung (+25%)' : 'Vào Nghe chung để cộng thêm +25%'}.
             </span>
           </p>
         </div>
