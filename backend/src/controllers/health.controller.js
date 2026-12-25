@@ -75,6 +75,34 @@ function live(req, res) {
   });
 }
 
+function classifyDbFailure(error) {
+  const rawCode = String(error?.original?.code || error?.parent?.code || error?.code || error?.name || '').trim();
+  const msg = String(error?.original?.message || error?.parent?.message || error?.message || '').toLowerCase();
+
+  if (/request unit|\bru\b.*quota|quota.*exceed|spending limit|exceeded resource/i.test(msg)) {
+    return { reason: 'QUOTA_EXCEEDED', errorCode: rawCode.slice(0, 48) || 'RU_QUOTA_EXCEEDED' };
+  }
+  if (rawCode === 'ENOTFOUND' || rawCode === 'EAI_AGAIN' || /cluster.*paused|hibernat|serverless.*paused/i.test(msg)) {
+    return { reason: 'CLUSTER_PAUSED_OR_DNS', errorCode: rawCode.slice(0, 48) || 'CLUSTER_PAUSED' };
+  }
+  if (rawCode === 'ER_ACCESS_DENIED_ERROR' || /access denied/i.test(msg)) {
+    return { reason: 'AUTH_FAILED', errorCode: 'ER_ACCESS_DENIED_ERROR' };
+  }
+  if (rawCode === 'ER_CON_COUNT_ERROR' || /too many connections/i.test(msg)) {
+    return { reason: 'TOO_MANY_CONNECTIONS', errorCode: 'ER_CON_COUNT_ERROR' };
+  }
+  if (rawCode === 'ECONNREFUSED') {
+    return { reason: 'CONNECTION_REFUSED', errorCode: 'ECONNREFUSED' };
+  }
+  if (rawCode === 'ETIMEDOUT' || error?.name === 'SequelizeConnectionTimedOutError' || /timed? out/i.test(msg)) {
+    return { reason: 'TIMEOUT', errorCode: rawCode.slice(0, 48) || 'ETIMEDOUT' };
+  }
+  if (rawCode === 'PROTOCOL_CONNECTION_LOST' || rawCode === 'ECONNRESET') {
+    return { reason: 'CONNECTION_LOST', errorCode: rawCode };
+  }
+  return { reason: 'DB_UNREACHABLE', errorCode: rawCode.slice(0, 48) || 'UNKNOWN' };
+}
+
 /**
  * GET /health/ready and GET /api/health/ready
  * Readiness probe checking database connectivity without heavy queries.
@@ -92,11 +120,15 @@ async function ready(req, res) {
       uptimeSeconds: Math.floor(process.uptime()),
     });
   } catch (error) {
+    const { reason, errorCode } = classifyDbFailure(error);
+    console.error(`[HealthReady] Database unreachable (${reason}/${errorCode}):`, error?.message);
     return res.status(503).json({
       ok: false,
       status: 'unhealthy',
       database: 'disconnected',
       error: 'Database unreachable',
+      reason,
+      errorCode,
       timestamp: new Date().toISOString(),
     });
   }

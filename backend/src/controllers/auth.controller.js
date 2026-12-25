@@ -59,6 +59,24 @@ function safeEqual(left, right) {
   return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
 }
 
+function classifyGoogleCallbackError(error) {
+  if (error?.code === 'ACCOUNT_LOCKED') return 'account_locked';
+  const name = String(error?.name || '');
+  const rawCode = String(error?.original?.code || error?.parent?.code || error?.code || '');
+  const msg = String(error?.original?.message || error?.parent?.message || error?.message || '').toLowerCase();
+
+  if (/request unit|\bru\b.*quota|quota.*exceed|spending limit|exceeded resource/i.test(msg)) {
+    return 'db_quota';
+  }
+  if (
+    name.startsWith('Sequelize')
+    || ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST', 'ER_ACCESS_DENIED_ERROR', 'ER_CON_COUNT_ERROR'].includes(rawCode)
+  ) {
+    return 'db_unavailable';
+  }
+  return 'google_failed';
+}
+
 async function startGoogle(req, res) {
   try {
     const request = googleAuthService.createAuthRequest(req.query.returnTo);
@@ -95,7 +113,8 @@ async function googleCallback(req, res) {
     callbackUrl.hash = new URLSearchParams({ ticket }).toString();
     return res.redirect(303, callbackUrl.toString());
   } catch (error) {
-    const authError = error.code === 'ACCOUNT_LOCKED' ? 'account_locked' : 'google_failed';
+    const authError = classifyGoogleCallbackError(error);
+    console.error('[GoogleAuth] Callback failed:', authError, error?.code || error?.name, error?.message);
     return res.redirect(302, loginUrl(authError, returnTo));
   }
 }

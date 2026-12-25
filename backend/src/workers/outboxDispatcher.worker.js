@@ -22,12 +22,14 @@ const outboxService = require('../services/competition/outbox.service');
 const eventStoreService = require('../services/competition/eventStore.service');
 
 const POLL_INTERVAL_MS = Number(process.env.OUTBOX_POLL_INTERVAL_MS ?? 2000);
+const MAX_IDLE_INTERVAL_MS = Number(process.env.OUTBOX_MAX_IDLE_INTERVAL_MS ?? 120000);
 const BATCH_SIZE = Number(process.env.OUTBOX_BATCH_SIZE ?? 50);
 
 let running = false;
 let timerId = null;
 let lastHeartbeatAt = null;
 let activeBatchPromise = null;
+let idleStreak = 0;
 
 function getStatus() {
   return {
@@ -63,19 +65,41 @@ async function processBatch() {
       await outboxService.markFailed(row.id, err.message).catch(() => {});
     }
   }
+  try {
+    const competitionEngineWorker = require('../services/competition/competitionEngine.worker');
+    if (typeof competitionEngineWorker.nudge === 'function') {
+      competitionEngineWorker.nudge();
+    }
+  } catch (_) {
+    // Ignore circular/optional nudge errors
+  }
   return rows.length;
 }
 
+function nextPollDelayMs() {
+  if (idleStreak <= 0) return POLL_INTERVAL_MS;
+  const backedOff = POLL_INTERVAL_MS * (2 ** Math.min(idleStreak, 6));
+  return Math.max(POLL_INTERVAL_MS, Math.min(MAX_IDLE_INTERVAL_MS, backedOff));
+}
+
 /**
- * Schedule the next poll.
+ * Schedule the next poll (backs off when idle to conserve Serverless DB Request Units).
  */
-function scheduleNext() {
+function scheduleNext(customDelayMs) {
   if (!running) return;
+  if (timerId) {
+    clearTimeout(timerId);
+    timerId = null;
+  }
+  const delay = typeof customDelayMs === 'number' ? customDelayMs : nextPollDelayMs();
   timerId = setTimeout(async () => {
+    timerId = null;
     activeBatchPromise = (async () => {
       try {
-        await processBatch();
+        const count = await processBatch();
+        idleStreak = count > 0 ? 0 : Math.min(idleStreak + 1, 6);
       } catch (err) {
+        idleStreak = Math.min(idleStreak + 1, 6);
         console.error('[OutboxDispatcher] Unexpected error in processBatch', err.message);
       } finally {
         activeBatchPromise = null;
@@ -87,7 +111,19 @@ function scheduleNext() {
     } finally {
       scheduleNext();
     }
-  }, POLL_INTERVAL_MS);
+  }, delay);
+}
+
+/**
+ * Wake up immediately when an outbox event is enqueued in-process.
+ * No-op when the background worker is not started (e.g. unit tests).
+ */
+function nudge() {
+  if (!running) return;
+  idleStreak = 0;
+  if (!activeBatchPromise) {
+    scheduleNext(40);
+  }
 }
 
 /**
@@ -96,9 +132,10 @@ function scheduleNext() {
 function start() {
   if (running) return;
   running = true;
+  idleStreak = 0;
   lastHeartbeatAt = new Date();
-  console.log(`[OutboxDispatcher] Started (interval=${POLL_INTERVAL_MS}ms, batch=${BATCH_SIZE})`);
-  scheduleNext();
+  console.log(`[OutboxDispatcher] Started (baseInterval=${POLL_INTERVAL_MS}ms, maxIdle=${MAX_IDLE_INTERVAL_MS}ms, batch=${BATCH_SIZE})`);
+  scheduleNext(POLL_INTERVAL_MS);
 }
 
 /**
@@ -119,4 +156,4 @@ async function stop(timeoutMs = 10000) {
 }
 
 // Expose processBatch and getStatus for testing and health monitoring
-module.exports = { start, stop, processBatch, getStatus };
+module.exports = { start, stop, nudge, processBatch, getStatus };

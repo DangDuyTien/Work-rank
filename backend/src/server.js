@@ -118,7 +118,7 @@ async function start() {
     for (const drawingId of ids) io.emit('drawing:deleted', { drawingId });
   }).catch((err) => console.warn('[Drawing cleanup]', err.message));
   await retryDrawingDeletes();
-  drawingCleanupTimer = setInterval(retryDrawingDeletes, 60000);
+  drawingCleanupTimer = setInterval(retryDrawingDeletes, 15 * 60 * 1000);
   drawingCleanupTimer.unref();
   server.listen(env.port, '0.0.0.0', () => {
     console.log(`WorkRank backend listening on 0.0.0.0:${env.port}`);

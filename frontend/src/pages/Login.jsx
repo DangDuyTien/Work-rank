@@ -65,8 +65,24 @@ const GOOGLE_ERRORS = {
   not_configured: 'Đăng nhập Google chưa được cấu hình. Vui lòng liên hệ quản trị viên.',
   invalid_state: 'Phiên đăng nhập Google đã hết hạn. Vui lòng thử lại.',
   google_failed: 'Không thể hoàn tất đăng nhập Google. Vui lòng thử lại.',
+  db_unavailable: 'Máy chủ đang mất kết nối cơ sở dữ liệu (Database). Vui lòng kiểm tra trạng thái Database hoặc thử lại sau.',
+  db_quota: 'Cơ sở dữ liệu đã chạm hạn mức truy vấn miễn phí (Request Units) hoặc đang tạm dừng. Vui lòng kiểm tra TiDB Cloud.',
   account_locked: 'Tài khoản WorkRank đã bị khóa. Vui lòng liên hệ quản trị viên.',
 };
+
+function describeReadinessFailure(err) {
+  const data = err?.response?.data;
+  if (err?.response?.status === 503 && data?.database === 'disconnected') {
+    if (data.reason === 'QUOTA_EXCEEDED') {
+      return GOOGLE_ERRORS.db_quota;
+    }
+    if (data.reason === 'CLUSTER_PAUSED_OR_DNS') {
+      return 'Cluster cơ sở dữ liệu đang tạm dừng hoặc chưa phản hồi DNS. Vui lòng mở lại trên TiDB Cloud.';
+    }
+    return GOOGLE_ERRORS.db_unavailable;
+  }
+  return data?.message || 'Không thể kết nối tới WorkRank. Hãy kiểm tra mạng rồi thử lại.';
+}
 
 export default function Login() {
   const navigate = useNavigate();
@@ -126,7 +142,7 @@ export default function Login() {
       window.location.assign(auth.googleStartUrl(intendedPath));
     } catch (err) {
       setBusy(false);
-      setError(err.response?.data?.message || 'Không thể kết nối tới WorkRank. Hãy kiểm tra mạng rồi thử lại.');
+      setError(describeReadinessFailure(err));
     }
   };
 

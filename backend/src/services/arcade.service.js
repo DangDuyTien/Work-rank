@@ -10,7 +10,9 @@ const DELIVERY_MS = 10000;
 // Số trận gần nhất dùng để chọn seed tránh lặp từ (Computer Rush).
 const RECENT_MATCH_COUNT = 2;
 const rulesFor = (room) => ({ durationMs: room.durationSeconds * 1000, difficulty: room.difficulty, rulesVersion: room.rulesVersion || 1 });
-let io, sweepTimer;
+const SWEEP_ACTIVE_MS = 5000;
+const SWEEP_IDLE_MS = Number(process.env.ARCADE_SWEEP_IDLE_MS || 120000);
+let io, sweepTimer, sweepRunning = false, sweepActive = false;
 
 function logLifecycle(action, room, userId) {
   if (process.env.NODE_ENV === 'production') return;
@@ -212,15 +214,46 @@ async function sweep() {
     });
     if (modified) await changed(entry.id);
   }
+  return rooms.length;
+}
+function scheduleSweep(delayMs) {
+  if (!sweepRunning) return;
+  if (sweepTimer) clearTimeout(sweepTimer);
+  sweepTimer = setTimeout(async () => {
+    sweepTimer = null;
+    let nextDelay = SWEEP_IDLE_MS;
+    try {
+      const activeCount = await sweep();
+      sweepActive = activeCount > 0;
+      nextDelay = sweepActive ? SWEEP_ACTIVE_MS : SWEEP_IDLE_MS;
+    } catch (e) {
+      sweepActive = false;
+      console.error('[Arcade sweep]', e.message);
+    } finally {
+      scheduleSweep(nextDelay);
+    }
+  }, delayMs);
+  sweepTimer.unref?.();
+}
+function nudgeSweep() {
+  if (!sweepRunning) return;
+  sweepActive = true;
+  scheduleSweep(SWEEP_ACTIVE_MS);
 }
 function start(ioInstance) {
   io = ioInstance;
   ioInstance.httpServer?.once('close', () => { if (io === ioInstance) stop(); });
-  if (sweepTimer) clearInterval(sweepTimer);
-  sweepTimer = setInterval(() => sweep().catch((e) => console.error('[Arcade sweep]', e.message)), 5000);
-  sweepTimer.unref();
+  sweepRunning = true;
+  sweepActive = false;
+  scheduleSweep(SWEEP_ACTIVE_MS);
 }
-function stop() { clearInterval(sweepTimer); sweepTimer = null; io = null; }
+function stop() {
+  sweepRunning = false;
+  sweepActive = false;
+  clearTimeout(sweepTimer);
+  sweepTimer = null;
+  io = null;
+}
 
 async function create(data, user) {
   const { GAME_TYPES, canonicalMode, modeSpec, rulesVersionFor } = await engine;
@@ -240,6 +273,7 @@ async function create(data, user) {
     return pack(room, await members(room, t), user.id);
   });
   logLifecycle('CREATE', result.room, user.id);
+  nudgeSweep();
   await changed(result.room.id);
   return result;
 }

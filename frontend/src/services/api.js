@@ -383,7 +383,7 @@ export const auth = {
     if (returnTo) url.searchParams.set('returnTo', returnTo);
     return url.toString();
   },
-  checkGoogleAvailability: () => api.get('/api/health'),
+  checkGoogleAvailability: () => api.get('/api/health/ready', { dedupe: false }),
   exchangeGoogleTicket: async (ticket) => {
     const res = await api.post('/api/auth/google/exchange', { ticket });
     if (res.data?.accessToken) storeAuth(res.data);

@@ -35,6 +35,7 @@ const seasonRuleResolver = require('./seasonRuleResolver.service');
 const { CompetitionEvent } = require('../../models');
 
 const POLL_INTERVAL_MS = Number(process.env.ENGINE_POLL_INTERVAL_MS ?? 3000);
+const MAX_IDLE_INTERVAL_MS = Number(process.env.ENGINE_MAX_IDLE_INTERVAL_MS ?? 120000);
 const BATCH_SIZE = Number(process.env.ENGINE_BATCH_SIZE ?? 50);
 
 // ─── Operational Controls: Kill Switch & Shadow Mode ─────────────────────────
@@ -334,6 +335,7 @@ let running = false;
 let timerId = null;
 let lastHeartbeatAt = null;
 let activeBatchPromise = null;
+let idleStreak = 0;
 
 function getStatus() {
   return {
@@ -381,9 +383,10 @@ async function quarantineKnownPoisonEvents() {
 function start() {
   if (running) return;
   running = true;
+  idleStreak = 0;
   lastHeartbeatAt = new Date();
-  console.log(`[CompetitionEngine] Started (interval=${POLL_INTERVAL_MS}ms, batch=${BATCH_SIZE})`);
-  scheduleNext();
+  console.log(`[CompetitionEngine] Started (baseInterval=${POLL_INTERVAL_MS}ms, maxIdle=${MAX_IDLE_INTERVAL_MS}ms, batch=${BATCH_SIZE})`);
+  scheduleNext(POLL_INTERVAL_MS);
 }
 
 async function stop(timeoutMs = 10000) {
@@ -400,13 +403,36 @@ async function stop(timeoutMs = 10000) {
   console.log('[CompetitionEngine] Stopped');
 }
 
-function scheduleNext() {
+function nextPollDelayMs() {
+  if (idleStreak <= 0) return POLL_INTERVAL_MS;
+  const backedOff = POLL_INTERVAL_MS * (2 ** Math.min(idleStreak, 6));
+  return Math.max(POLL_INTERVAL_MS, Math.min(MAX_IDLE_INTERVAL_MS, backedOff));
+}
+
+function nudge() {
   if (!running) return;
+  idleStreak = 0;
+  if (!activeBatchPromise) {
+    scheduleNext(40);
+  }
+}
+
+function scheduleNext(customDelayMs) {
+  if (!running) return;
+  if (timerId) {
+    clearTimeout(timerId);
+    timerId = null;
+  }
+  const delay = typeof customDelayMs === 'number' ? customDelayMs : nextPollDelayMs();
   timerId = setTimeout(async () => {
+    timerId = null;
     activeBatchPromise = (async () => {
       try {
-        await processBatch();
+        const result = await processBatch();
+        const count = typeof result === 'number' ? result : 0;
+        idleStreak = count > 0 ? 0 : Math.min(idleStreak + 1, 6);
       } catch (e) {
+        idleStreak = Math.min(idleStreak + 1, 6);
         console.error('[CompetitionEngine] batch error', e.message);
       } finally {
         activeBatchPromise = null;
@@ -418,12 +444,13 @@ function scheduleNext() {
     } finally {
       scheduleNext();
     }
-  }, POLL_INTERVAL_MS);
+  }, delay);
 }
 
 module.exports = {
   start,
   stop,
+  nudge,
   processBatch,
   registerRules,
   clearRules,

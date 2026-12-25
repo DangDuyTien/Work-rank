@@ -91,7 +91,18 @@ async function enqueue(options, eventDescriptor, existingTransaction = null) {
     return run(existingTransaction);
   }
 
-  return sequelize.transaction(run);
+  const result = await sequelize.transaction(run);
+  if (result?.outboxRow) {
+    try {
+      const outboxDispatcher = require('../../workers/outboxDispatcher.worker');
+      if (typeof outboxDispatcher.nudge === 'function') {
+        outboxDispatcher.nudge();
+      }
+    } catch (_) {
+      // Ignore optional worker wake-up error
+    }
+  }
+  return result;
 }
 
 /**
